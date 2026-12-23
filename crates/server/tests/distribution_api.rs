@@ -208,6 +208,7 @@ async fn phones_can_add_the_repo_and_obtainium_follows_it() {
     assert_eq!(app["overrideSource"], "FDroidRepo");
     assert_eq!(app["latestVersion"], BASE.to_string());
     let settings: Value = serde_json::from_str(app["additionalSettings"].as_str().unwrap()).unwrap();
+    assert_eq!(settings["pickHighestVersionCode"], false);
     assert_eq!(settings["useVersionCodeAsOSVersion"], true);
     assert_eq!(settings["appIdOrName"], YOUTUBE);
 }

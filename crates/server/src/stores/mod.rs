@@ -88,6 +88,7 @@ pub trait AppStores: Send + Sync {
         store: Store,
         package: &str,
         version: &RemoteVersion,
+        abi: Option<&str>,
         play: Option<&PlayAccount>,
         dir: &Path,
     ) -> anyhow::Result<PathBuf>;
@@ -140,6 +141,7 @@ impl AppStores for HttpStores {
         store: Store,
         package: &str,
         version: &RemoteVersion,
+        abi: Option<&str>,
         play: Option<&PlayAccount>,
         dir: &Path,
     ) -> anyhow::Result<PathBuf> {
@@ -148,7 +150,7 @@ impl AppStores for HttpStores {
                 let account = play.context("no Google Play account is set up (Settings)")?;
                 self.play.download(&self.http, account, package, version, dir).await
             }
-            Store::Apkpure => apkpure::download(&self.http, package, version, dir).await,
+            Store::Apkpure => apkpure::download(&self.http, package, version, abi, dir).await,
         }
     }
 }

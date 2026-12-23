@@ -199,8 +199,7 @@ pub trait PatchTool: Send + Sync {
 }
 
 /// morphe-desktop jars: the active one (downloading the latest stable
-/// release the first time one is needed), updates and rollbacks. Never
-/// changes on its own. Keeps the last few jars installed.
+/// release on first use), automatic updates and manual rollbacks.
 pub struct DesktopJar {
     db: SqlitePool,
     github: Arc<dyn ReleaseClient>,
@@ -299,8 +298,21 @@ impl DesktopJar {
                 let dest = self.tools_dir.join(&asset.name);
                 let part = dest.with_extension("jar.part");
                 tracing::info!(version, "downloading morphe-desktop");
-                self.github.download(&asset.browser_download_url, &part).await?;
-                tokio::fs::rename(&part, &dest).await?;
+                let download = async {
+                    let file = self.github.download(&asset.browser_download_url, &part).await?;
+                    anyhow::ensure!(
+                        file.size > 0 && (asset.size == 0 || file.size == asset.size),
+                        "unexpected size for {}",
+                        asset.name
+                    );
+                    tokio::fs::rename(&part, &dest).await?;
+                    Ok::<_, anyhow::Error>(())
+                }
+                .await;
+                if let Err(e) = download {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return Err(e);
+                }
                 dest
             }
         };
@@ -349,8 +361,42 @@ impl DesktopJar {
         Ok(())
     }
 
-    /// Installed versions and the latest release.
+    /// A read-only lookup for API clients.
     pub async fn status(&self) -> anyhow::Result<DesktopStatus> {
+        self.release_status(false).await
+    }
+
+    /// Install only newly published stable versions. An installed but inactive
+    /// release was deliberately rolled back, so don't switch back to it.
+    pub async fn check_for_update(&self) -> anyhow::Result<DesktopStatus> {
+        self.release_status(true).await
+    }
+
+    async fn release_status(&self, auto: bool) -> anyhow::Result<DesktopStatus> {
+        let (latest, latest_error) = if self.override_path.is_some() {
+            (None, None)
+        } else {
+            match tokio::time::timeout(Duration::from_secs(8), self.latest_release()).await {
+                Err(_) => (None, Some("Morphe Desktop release lookup timed out".into())),
+                Ok(Ok(release)) => {
+                    if auto {
+                        let _guard = self.lock.lock().await;
+                        let versions: Vec<(String, String)> =
+                            sqlx::query_as("SELECT version, path FROM tool_version WHERE kind = ?")
+                                .bind(DESKTOP_KIND)
+                                .fetch_all(&self.db)
+                                .await?;
+                        if !versions.iter().any(|(v, path)| {
+                            crate::metadata::compare_versions(v, &release.0).is_ge() && Path::new(path).is_file()
+                        }) {
+                            self.install(&release).await?;
+                        }
+                    }
+                    (Some(release.0), None)
+                }
+                Ok(Err(e)) => (None, Some(format!("{e:#}"))),
+            }
+        };
         let installed: Vec<ToolVersion> = sqlx::query_as(
             "SELECT version, active = 1 AS active, installed_at FROM tool_version
              WHERE kind = ? ORDER BY installed_at DESC, id DESC",
@@ -358,10 +404,6 @@ impl DesktopJar {
         .bind(DESKTOP_KIND)
         .fetch_all(&self.db)
         .await?;
-        let (latest, latest_error) = match self.latest_release().await {
-            Ok((v, _)) => (Some(v), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
-        };
         Ok(DesktopStatus {
             fixed_jar: self.override_path.as_ref().map(|p| p.display().to_string()),
             installed,

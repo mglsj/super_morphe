@@ -162,10 +162,37 @@ pub fn plan(
     out
 }
 
+/// Match the bundle's ABI keys to the architectures enabled on the profile.
+/// Queue 32-bit first so the 64-bit build gets the higher update code.
+pub fn variants(sel: &ProfileSelection, version: &str) -> Vec<(&'static str, i64)> {
+    use crate::profiles::Abi;
+    let mut out = Vec::new();
+    for abi in [Abi::ArmeabiV7a, Abi::Arm64V8a] {
+        if !sel.profile.abis.contains(&abi) {
+            continue;
+        }
+        let key = abi.as_str().to_ascii_uppercase().replace('-', "_");
+        let codes: BTreeSet<_> = pins(sel, version)
+            .filter(|m| matches!((m.get("ARM64_V8A"),m.get("ARMEABI_V7A")), (Some(a),Some(b)) if a!=b))
+            .filter_map(|m| m.get(&key).copied())
+            .collect();
+        if let Some(&code) = codes.first()
+            && codes.len() == 1
+        {
+            out.push((abi.as_str(), code));
+        }
+    }
+    out
+}
+
 /// Version codes the selected patches pin for `version` of the app, so a
 /// build picks that build of the version when several are stored.
 pub fn wanted_codes(sel: &ProfileSelection, version: Option<&str>) -> BTreeSet<i64> {
     let Some(version) = version else { return BTreeSet::new() };
+    pins(sel, version).flat_map(|m| m.values().copied()).collect()
+}
+
+fn pins<'a>(sel: &'a ProfileSelection, version: &'a str) -> impl Iterator<Item = &'a BTreeMap<String, i64>> {
     sel.sources
         .iter()
         .flat_map(|s| &s.resolved.patches)
@@ -173,9 +200,8 @@ pub fn wanted_codes(sel: &ProfileSelection, version: Option<&str>) -> BTreeSet<i
         .flat_map(|p| p.info.compatible_packages.iter().flatten())
         .filter(|c| c.package_name.as_deref() == Some(sel.app.package_name.as_str()))
         .flat_map(|c| c.targets.iter().flatten())
-        .filter(|t| t.version.as_deref().is_none_or(|v| v == version))
-        .flat_map(|t| t.version_codes.iter().flat_map(|m| m.values().copied()))
-        .collect()
+        .filter(move |t| t.version.as_deref().is_none_or(|v| v == version))
+        .filter_map(|t| t.version_codes.as_ref())
 }
 
 /// morphe-desktop's options file: one entry covering all bundles of the

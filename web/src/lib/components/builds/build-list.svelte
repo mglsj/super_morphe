@@ -107,6 +107,9 @@
 										<span class="@2xl:hidden">{timeAgo(b.queued_at, now)}{details ? ' · ' : ''}</span>{details}
 									{/if}
 								</div>
+								{#if b.plan?.architecture_warning}
+									<div class="text-warning text-sm" title={b.plan.architecture_warning}>ARM64 unavailable</div>
+								{/if}
 							</a>
 						</Table.Cell>
 						<Table.Cell class="pl-4 @2xl:pl-2"><BuildStatus status={b.status} quiet /></Table.Cell>

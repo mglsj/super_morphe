@@ -15,7 +15,19 @@ pub async fn desktop(_: AdminSession, State(state): State<AppState>) -> ApiResul
     status(&state).await
 }
 async fn status(state: &AppState) -> ApiResult<Json<DesktopStatus>> {
-    let d = state.desktop.status().await?;
+    notify(state, state.desktop.status().await?).await
+}
+
+pub async fn check_desktop(_: AdminSession, State(state): State<AppState>) -> ApiResult<Json<DesktopStatus>> {
+    let d = state
+        .desktop
+        .check_for_update()
+        .await
+        .map_err(|e| ApiError::Upstream(format!("{e:#}")))?;
+    notify(&state, d).await
+}
+
+async fn notify(state: &AppState, d: DesktopStatus) -> ApiResult<Json<DesktopStatus>> {
     if let Err(e) = crate::notifications::desktop(state, &d).await {
         tracing::warn!(error=?e,"tool notification failed")
     }

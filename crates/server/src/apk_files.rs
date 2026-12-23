@@ -25,6 +25,15 @@ use crate::{
 
 type Result<T> = ApiResult<T>;
 
+/// Some inspectors use enum names while Android uses hyphenated ABI names.
+pub(crate) fn armv7_without_arm64(abis: &[String]) -> bool {
+    abis.iter().any(|a| matches!(a.as_str(), "armeabi-v7a" | "ARMEABI_V7A")) && !has_arm64(abis)
+}
+
+fn has_arm64(abis: &[String]) -> bool {
+    abis.iter().any(|a| matches!(a.as_str(), "arm64-v8a" | "ARM64_V8A"))
+}
+
 /// Largest APK or bundle accepted.
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -130,7 +139,7 @@ pub async fn add(
     tmp: &Path,
     original_name: &str,
     origin: ApkOrigin,
-    expected_version: Option<&str>,
+    expected_version: Option<(&str, Option<i64>)>,
 ) -> Result<ApkFileView> {
     let app = apps::load(&state.db, app_id).await?;
     let ext = upload_extension(&tmp.to_string_lossy())?;
@@ -150,7 +159,14 @@ pub async fn add(
         .version_name
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| ApiError::BadRequest("the APK has no version name".into()))?;
-    if let Some(expected) = expected_version.filter(|e| *e != version) {
+    if let Some((_, Some(code))) = expected_version
+        && info.version_code != Some(code)
+    {
+        return Err(ApiError::BadRequest(format!(
+            "{original_name} must have version code {code}"
+        )));
+    }
+    if let Some((expected, _)) = expected_version.filter(|(e, _)| *e != version) {
         return Err(ApiError::BadRequest(format!(
             "{original_name} is version {version}, not {expected}"
         )));
@@ -340,6 +356,7 @@ pub(crate) async fn pick(
     app_id: i64,
     version: Option<&str>,
     wanted: &BTreeSet<i64>,
+    prefer_arm64: bool,
 ) -> Result<Option<ApkFileView>> {
     let files: Vec<_> = list(db, app_id)
         .await?
@@ -349,7 +366,19 @@ pub(crate) async fn pick(
     let wanted_one = files
         .iter()
         .position(|f| f.version_code.is_some_and(|c| wanted.contains(&c)));
-    Ok(files.into_iter().nth(wanted_one.unwrap_or(0)))
+    let index = wanted_one.unwrap_or(0);
+    // Never change versions or bypass a patch pin to get another ABI.
+    if prefer_arm64
+        && wanted.is_empty()
+        && let Some(first) = files.first()
+        && armv7_without_arm64(&first.architectures)
+        && let Some(arm64) = files
+            .iter()
+            .find(|f| f.version == first.version && has_arm64(&f.architectures))
+    {
+        return Ok(Some(arm64.clone()));
+    }
+    Ok(files.into_iter().nth(index))
 }
 
 #[cfg(test)]

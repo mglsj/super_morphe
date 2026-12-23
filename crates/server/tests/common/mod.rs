@@ -233,7 +233,10 @@ impl PatchTool for FileTool {
             version_name: v["versionName"].as_str().map(Into::into),
             version_code: v["versionCode"].as_i64(),
             min_sdk: Some(26),
-            architectures: vec!["arm64-v8a".into(), "x86".into()],
+            architectures: match v["abi"].as_str() {
+                Some(abi) => vec![abi.into()],
+                None => vec!["arm64-v8a".into(), "x86".into()],
+            },
             is_bundle: false,
             signers: match v["signers"].as_array() {
                 Some(a) => a.iter().filter_map(|s| s.as_str().map(Into::into)).collect(),
@@ -316,7 +319,7 @@ impl PatchTool for FileTool {
             min_sdk: Some(26),
             target_sdk: Some(34),
             permissions: vec!["android.permission.INTERNET".into()],
-            nativecode: vec!["arm64-v8a".into()],
+            nativecode: vec![info["abi"].as_str().unwrap_or("arm64-v8a").into()],
             signers: vec![hex::encode(Sha256::digest(&keystore))],
             icon: Some(icon),
         })
@@ -481,6 +484,7 @@ impl AppStores for FakeStores {
         store: Store,
         package: &str,
         version: &RemoteVersion,
+        abi: Option<&str>,
         play: Option<&PlayAccount>,
         dir: &Path,
     ) -> anyhow::Result<std::path::PathBuf> {
@@ -492,7 +496,9 @@ impl AppStores for FakeStores {
             .get(&(store, package.to_string()))
             .and_then(|o| {
                 o.iter()
-                    .find(|(v, _)| v.version == version.version)
+                    .find(|(v, _)| {
+                        v.version == version.version && (abi.is_none() || v.version_code == version.version_code)
+                    })
                     .map(|(_, b)| b.clone())
             })
             .ok_or_else(|| anyhow::anyhow!("no such version"))?;

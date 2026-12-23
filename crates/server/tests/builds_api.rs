@@ -819,3 +819,42 @@ async fn browser_regressions() {
         assert!(status.success(), "UI regression at {width}px");
     }
 }
+
+#[tokio::test]
+async fn warns_about_armv7_only_when_arm64_is_requested() {
+    let (t, c, app, profile) = ready(patches()).await;
+    let v7 = json!({"packageName":YOUTUBE,"versionName":"20.1.0","versionCode":20001001,"abi":"armeabi-v7a"});
+    let up = t
+        .upload(
+            &format!("/api/apps/{app}/apks"),
+            "arm.apk",
+            &serde_json::to_vec(&v7).unwrap(),
+            &c,
+        )
+        .await;
+    assert_eq!(up.status, StatusCode::OK);
+    let automatic = build(&t, &c, profile, None).await;
+    assert_ne!(automatic["apk_file_id"], up.body["id"]);
+    assert!(automatic["plan"]["architecture_warning"].is_null());
+    let chosen = json!({"apk_file_id":up.body["id"]});
+    let b = build(&t, &c, profile, Some(chosen.clone())).await;
+    assert_eq!(b["status"], "succeeded", "{b}");
+    assert!(
+        b["plan"]["architecture_warning"]
+            .as_str()
+            .unwrap()
+            .contains("arm64-v8a")
+    );
+    let changed = t
+        .call(
+            "PATCH",
+            &format!("/api/profiles/{profile}"),
+            Some(json!({"abis":["armeabi-v7a"]})),
+            Some(&c),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK);
+    let b = build(&t, &c, profile, Some(chosen)).await;
+    assert_eq!(b["status"], "succeeded");
+    assert!(b["plan"]["architecture_warning"].is_null());
+}

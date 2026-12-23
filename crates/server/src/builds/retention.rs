@@ -26,7 +26,7 @@ pub async fn prune(state: &AppState) -> anyhow::Result<Pruned> {
            AND b.id NOT IN (SELECT id FROM build WHERE profile_id = b.profile_id ORDER BY id DESC LIMIT ?4)
            AND b.id IS NOT (SELECT MAX(id) FROM build WHERE profile_id = b.profile_id AND status = ?1)
            AND NOT (p.publish = 1 AND b.id IN (
-               SELECT id FROM build WHERE profile_id = b.profile_id AND status = ?1
+               SELECT id FROM build WHERE profile_id = b.profile_id AND target_abi IS b.target_abi AND status = ?1
                  AND built_apk IS NOT NULL AND artifact_key IS NOT NULL ORDER BY id DESC LIMIT ?5))",
     )
     .bind(BuildStatus::Succeeded)

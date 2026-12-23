@@ -659,3 +659,47 @@ async fn patch_paths_survive_changing_to_the_build_directory() {
     assert_eq!(work.join(&desktop), std::path::absolute(&jar).unwrap());
     assert!(work.join("input.apk").is_absolute());
 }
+
+#[tokio::test]
+async fn desktop_checks_install_stable_releases_and_preserve_rollbacks() {
+    let t = spawn().await;
+    let c = t.setup().await;
+    let publish = |version: &str, prerelease, bytes: Vec<u8>| {
+        t.github.publish(
+            DESKTOP_REPO,
+            &format!("v{version}"),
+            prerelease,
+            &format!("morphe-desktop-{version}-all.jar"),
+            bytes,
+        );
+    };
+    let check = || t.call("POST", "/api/check", None, Some(&c));
+    publish("1.0.0", false, vec![1]);
+    publish("2.0.0-beta", true, vec![2]);
+    assert_eq!(check().await.status, StatusCode::OK);
+    let installed = t.state.desktop.status().await.unwrap().installed;
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0].version, "1.0.0");
+    assert!(installed[0].active);
+    publish("2.0.0", false, vec![2]);
+    let r = t.call("POST", "/api/tools/desktop/check", None, Some(&c)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["installed"][0]["version"], "2.0.0");
+    assert_eq!(r.body["installed"][0]["active"], true);
+    assert!(t.state.desktop.activate("1.0.0").await.unwrap());
+    check().await;
+    assert_eq!(t.state.desktop.active().await.unwrap().1, "1.0.0");
+    publish("3.0.0", false, vec![]);
+    let failed = check().await;
+    assert!(
+        failed.body["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().unwrap().contains("Morphe Desktop"))
+    );
+    assert_eq!(t.state.desktop.active().await.unwrap().1, "1.0.0");
+    publish("3.0.0", false, vec![3]);
+    check().await;
+    assert_eq!(t.state.desktop.active().await.unwrap().1, "3.0.0");
+}

@@ -477,3 +477,73 @@ async fn builds_that_got_no_apk_are_retried() {
 
     assert_eq!(queued(&check(&t, &c).await).len(), 1);
 }
+
+#[tokio::test]
+async fn pinned_arm_builds_share_a_version_and_retry_independently() {
+    let mut patches = patches();
+    patches[0]["compatiblePackages"][0]["targets"][0]["versionCodes"] =
+        json!({"ARM64_V8A":708120120,"ARMEABI_V7A":708120119});
+    let (t, c, _, profile) = with_app(patches, "apkpure").await;
+    let offer = |code: i64, abi: &str| {
+        let bytes = json!({"packageName":YOUTUBE,"versionName":"20.1.0","versionCode":code,"abi":abi});
+        t.stores.offer(
+            Store::Apkpure,
+            YOUTUBE,
+            "20.1.0",
+            code,
+            serde_json::to_vec(&bytes).unwrap(),
+        );
+    };
+    offer(708120120, "arm64-v8a");
+    offer(708120118, "universal");
+    let ids = queued(&check(&t, &c).await);
+    assert_eq!(ids.len(), 2);
+    let missing = t.wait_build(ids[0], &c).await;
+    assert_eq!(missing["missing_apk"], "20.1.0", "{missing}");
+    let arm64 = t.wait_build(ids[1], &c).await;
+    assert_eq!(arm64["status"], "succeeded", "{arm64}");
+    assert_eq!(arm64["plan"]["abis"], json!(["arm64-v8a"]));
+    offer(708120119, "armeabi-v7a");
+    let ids = queued(&check(&t, &c).await);
+    assert_eq!(ids.len(), 1);
+    let arm = t.wait_build(ids[0], &c).await;
+    assert_eq!(arm["status"], "succeeded", "{arm}");
+    assert_eq!(arm["plan"]["abis"], json!(["armeabi-v7a"]));
+    assert!(arm["plan"]["architecture_warning"].is_null());
+    assert!(queued(&check(&t, &c).await).is_empty());
+    let manual = t
+        .call(
+            "POST",
+            &format!("/api/profiles/{profile}/build"),
+            Some(json!({})),
+            Some(&c),
+        )
+        .await;
+    let last = t.wait_build(manual.body["id"].as_i64().unwrap(), &c).await;
+    assert_eq!(last["status"], "succeeded", "{last}");
+    assert_eq!(t.stores.downloads.lock().unwrap().len(), 2);
+    let (_, _, bytes) = t.get_raw("/repo/index-v1.json").await;
+    let index: Value = serde_json::from_slice(&bytes).unwrap();
+    let apks = &index["packages"][YOUTUBE];
+    assert_eq!(apks[0]["nativecode"], json!(["arm64-v8a"]), "{apks}");
+    assert_eq!(apks[1]["nativecode"], json!(["armeabi-v7a"]));
+}
+
+#[tokio::test]
+async fn a_store_download_with_only_armv7_warns_on_the_default_profile() {
+    let (t, c, _, _) = with_app(patches(), "apkpure").await;
+    let v7 = json!({"packageName":YOUTUBE,"versionName":"20.1.0","versionCode":123,"abi":"armeabi-v7a"});
+    t.stores
+        .offer(Store::Apkpure, YOUTUBE, "20.1.0", 123, serde_json::to_vec(&v7).unwrap());
+    let ids = queued(&check(&t, &c).await);
+    let b = t.wait_build(ids[0], &c).await;
+    assert_eq!(b["status"], "succeeded", "{b}");
+    assert!(
+        b["plan"]["architecture_warning"]
+            .as_str()
+            .unwrap()
+            .contains("armeabi-v7a")
+    );
+    let log = supermorph::builds::log(&t.state, ids[0]).await.unwrap();
+    assert!(log.iter().any(|line| line.contains("Warning: ARM64")));
+}

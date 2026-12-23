@@ -46,6 +46,16 @@
 	]);
 	let starting = $state<number | null>(null);
 
+	function missingArm64(s: ProfileSelection, files: ApkFileView[]) {
+		if (!s.profile.abis.includes('arm64-v8a')) return false;
+		const version = s.target_version ?? files[0]?.version;
+		const candidates = files.filter((file) => file.version === version);
+		return candidates.length > 0 && candidates.every(({ architectures }) => {
+			const abis = architectures.map((a) => a.toLowerCase().replaceAll('_', '-'));
+			return abis.includes('armeabi-v7a') && !abis.includes('arm64-v8a');
+		});
+	}
+
 	async function build(s: ProfileSelection) {
 		starting = s.profile.id;
 		const b = await withToast(() => api().startBuild(s.profile.id), 'Build queued');
@@ -159,6 +169,15 @@
 							<Hammer data-icon="inline-start" /> Build
 						</Button>
 					</Card.Content>
+					{#if missingArm64(s, apks)}
+						<Card.Footer class="text-warning gap-2 border-t text-sm">
+							<TriangleAlert class="size-4 shrink-0" />
+							<p role="status">
+								ARM64 (arm64-v8a) is selected, but only ARMv7 (armeabi-v7a) is available for this version.
+								Upload an ARM64 or universal APK for {s.target_version ?? apks[0]?.version}.
+							</p>
+						</Card.Footer>
+					{/if}
 					{#if c.missingBundles.length}
 						<Card.Footer class="text-muted-foreground border-t text-sm">
 							No bundle downloaded yet for {c.missingBundles.join(', ')}. Refresh it on the

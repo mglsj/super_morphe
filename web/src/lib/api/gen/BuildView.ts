@@ -6,7 +6,7 @@ import type { PatchReport } from "./PatchReport";
 
 export type BuildView = { id: number, profile_id: number, profile_name: string, app_id: number, app_name: string, package_name: string, trigger: BuildTrigger, status: BuildStatus, apk_file_id: number | null, app_version: string | null, 
 /**
- * The version an automatic build was queued for.
+ * Version fixed at queue time for automatic and architecture-specific builds.
  */
 target_version: string | null, 
 /**

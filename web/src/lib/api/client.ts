@@ -162,6 +162,7 @@ export const api = (fetchFn: Fetch = fetch) => ({
 		request<KeystoreView>(fetchFn, 'PUT', `/keystore/${purpose}`, form),
 
 	desktop: () => request<DesktopStatus>(fetchFn, 'GET', '/tools/desktop'),
+	checkDesktop: () => request<DesktopStatus>(fetchFn, 'POST', '/tools/desktop/check'),
 	updateDesktop: () => request<DesktopStatus>(fetchFn, 'POST', '/tools/desktop/update'),
 	activateDesktop: (version: string) =>
 		request<DesktopStatus>(fetchFn, 'POST', '/tools/desktop/activate', { version }),

@@ -259,7 +259,7 @@ fn wanted_builds(codes: &BTreeMap<String, i64>) -> String {
     format!("version code{plural} {}", list.join(" or "))
 }
 
-async fn choose_apk(job: &Job, sel: &ProfileSelection) -> anyhow::Result<ApkFileView> {
+async fn choose_apk(job: &Job, sel: &ProfileSelection, variant: Option<(&str, i64)>) -> anyhow::Result<ApkFileView> {
     let db = &job.state.db;
     let (requested, queued_for): (Option<i64>, Option<String>) =
         sqlx::query_as("SELECT apk_file_id, target_version FROM build WHERE id = ?")
@@ -267,18 +267,26 @@ async fn choose_apk(job: &Job, sel: &ProfileSelection) -> anyhow::Result<ApkFile
             .fetch_one(db)
             .await?;
     let target = queued_for.or_else(|| sel.target_version.clone());
-    let apk = match requested {
-        Some(apk_id) => apk_files::load(db, apk_id).await?,
-        None => match apk_files::pick(
+    let apk = match (requested, variant) {
+        (Some(apk_id), _) => apk_files::load(db, apk_id).await?,
+        (None, Some((abi, code))) => {
+            job.log(format!("Looking for {abi} version code {code}"));
+            match apk_files::pick(db, sel.app.id, target.as_deref(), &[code].into(), false).await? {
+                Some(apk) if apk.version_code == Some(code) => apk,
+                _ => download(job, sel, target.as_deref(), variant).await?,
+            }
+        }
+        (None, None) => match apk_files::pick(
             db,
             sel.app.id,
             target.as_deref(),
             &plan::wanted_codes(sel, target.as_deref()),
+            sel.profile.abis.contains(&Abi::Arm64V8a),
         )
         .await?
         {
             Some(apk) => apk,
-            None => download(job, sel, target.as_deref()).await?,
+            None => download(job, sel, target.as_deref(), None).await?,
         },
     };
     let assigned = sqlx::query(
@@ -308,10 +316,18 @@ async fn choose_apk(job: &Job, sel: &ProfileSelection) -> anyhow::Result<ApkFile
 
 /// Downloads `version` (or, with no target, the newest offered one) from
 /// the app's stores, in order, and adds it to the app's APKs.
-async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> anyhow::Result<ApkFileView> {
+async fn download(
+    job: &Job,
+    sel: &ProfileSelection,
+    version: Option<&str>,
+    variant: Option<(&str, i64)>,
+) -> anyhow::Result<ApkFileView> {
     let state = &job.state;
     let app = &sel.app;
     let stores = app.apk_source.stores();
+    let description = variant
+        .map(|(abi, code)| format!(" version code {code} ({abi})"))
+        .unwrap_or_default();
     let available = versions::Availability::load(&state.db, app).await?;
     let Some(version) = version.or_else(|| available.newest_offered()) else {
         return Err(MissingApk::error(None, "no APK has been uploaded".into()));
@@ -319,7 +335,7 @@ async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> a
     if stores.is_empty() {
         return Err(MissingApk::error(
             Some(version),
-            format!("no APK of version {version} has been uploaded"),
+            format!("no APK of version {version}{description} has been uploaded"),
         ));
     }
     let play = settings::play_account(&state.db, &state.secrets).await?;
@@ -340,6 +356,13 @@ async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> a
             }
             continue;
         }
+        if let Some((abi, expected)) = variant
+            && store == Store::Play
+            && code != Some(expected)
+        {
+            failures.push(format!("Google Play doesn't offer {expected} ({abi})"));
+            continue;
+        }
         job.log(format!(
             "Downloading {} {version} from {}",
             app.package_name,
@@ -347,10 +370,10 @@ async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> a
         ));
         let wanted = RemoteVersion {
             version: version.to_string(),
-            version_code: code,
+            version_code: variant.map(|v| v.1).or(code),
         };
         let fetched = tokio::select! {
-            r = state.services.stores.download(store, &app.package_name, &wanted, play.as_ref(), &dir) => r,
+            r = state.services.stores.download(store, &app.package_name, &wanted, variant.map(|v|v.0), play.as_ref(), &dir) => r,
             _ = job.cancel.cancelled() => bail!("cancelled"),
         };
         let path = match fetched {
@@ -366,7 +389,16 @@ async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> a
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let pinned = app.signer_sha256.is_some();
-        let apk = match apk_files::add(state, app.id, &path, &name, store.into(), Some(version)).await {
+        let apk = match apk_files::add(
+            state,
+            app.id,
+            &path,
+            &name,
+            store.into(),
+            Some((version, variant.map(|v| v.1))),
+        )
+        .await
+        {
             Ok(a) => a,
             // A bad file from one store; the next may have a good one.
             Err(e) => {
@@ -390,7 +422,7 @@ async fn download(job: &Job, sel: &ProfileSelection, version: Option<&str>) -> a
     Err(MissingApk::error(
         Some(version),
         format!(
-            "could not get {} {version}: {}. Upload it instead.",
+            "could not get {} {version}{description}: {}. Upload it instead.",
             app.package_name,
             if failures.is_empty() {
                 "no store offers it".to_string()
@@ -412,12 +444,28 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
     ));
 
     job.phase("Get the APK");
-    let apk = choose_apk(job, &sel).await?;
+    let variant: Option<(String, i64)> =
+        sqlx::query_as("SELECT target_abi,target_code FROM build WHERE id=? AND target_abi IS NOT NULL")
+            .bind(job.id)
+            .fetch_optional(&state.db)
+            .await?;
+    let variant = variant.as_ref().map(|(abi, code)| (abi.as_str(), *code));
+    let apk = choose_apk(job, &sel, variant).await?;
     job.log(match apk.version_code {
         Some(code) => format!("Using {} (version code {code})", apk.original_name),
         None => format!("Using {}", apk.original_name),
     });
     outcome.app_version = Some(apk.version.clone());
+    // A separate ARMv7 job is intentional when a patch pins both variants.
+    let expects_arm64 = variant.map_or_else(
+        || sel.profile.abis.contains(&Abi::Arm64V8a),
+        |(abi, _)| abi == "arm64-v8a",
+    );
+    let architecture_warning = (expects_arm64 && apk_files::armv7_without_arm64(&apk.architectures)).then(|| {
+        let message = format!("ARM64 (arm64-v8a) is selected, but the {} {} APK only supports 32-bit ARM (armeabi-v7a) on ARM devices. Upload an ARM64 or universal APK for this version and start a new build.",sel.app.name,apk.version);
+        job.log(format!("Warning: {message}"));
+        message
+    });
 
     job.phase("Choose patches");
     let rules = VersionRules {
@@ -492,7 +540,9 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
             },
         ));
     }
-    let abis = keep_abis(&sel.profile.abis);
+    let abis = variant
+        .map(|(abi, _)| vec![abi.to_owned()])
+        .or_else(|| keep_abis(&sel.profile.abis));
     outcome.plan = Some(BuildPlan {
         apk_file_id: apk.id,
         apk_name: apk.original_name.clone(),
@@ -501,6 +551,7 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
         patches: planned.enabled.clone(),
         skipped: [planned.skipped.clone(), planned.skipped_experimental.clone()].concat(),
         abis: abis.clone(),
+        architecture_warning,
         force: rules.force,
     });
 
@@ -595,6 +646,20 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
         .patch_tool
         .finish(&unsigned, &output, version_code, &signing)
         .await?;
+    if let Some((abi, _)) = variant
+        && (built.nativecode.len() != 1 || built.nativecode[0] != abi)
+    {
+        bail!("expected {abi} in the patched APK, found {:?}", built.nativecode);
+    }
+    if expects_arm64
+        && apk_files::armv7_without_arm64(&built.nativecode)
+        && let Some(plan) = &mut outcome.plan
+        && plan.architecture_warning.is_none()
+    {
+        let warning = "ARM64 (arm64-v8a) is selected, but the patched APK only supports 32-bit ARM (armeabi-v7a) on ARM devices. It won't work on ARM64-only devices.";
+        job.log(format!("Warning: {warning}"));
+        plan.architecture_warning = Some(warning.into());
+    }
     match version_code {
         Some(code) => job.log(format!(
             "Version code {code} (raised from {}, so app stores offer this rebuild as an update)",
@@ -605,7 +670,10 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
 
     job.phase("Publish");
     let (sha256, size) = hash_file(&output).await?;
-    let name = artifact_name(&sel, &apk.version);
+    let mut name = artifact_name(&sel, &apk.version);
+    if let Some((abi, _)) = variant {
+        name = format!("{}-{abi}.apk", name.trim_end_matches(".apk"));
+    }
     let key = format!("builds/{package}/{}/{name}", job.id);
     state.storage.put_file(&key, &output).await?;
     // Track each successful upload immediately so later failures can undo it.

@@ -69,6 +69,21 @@ pub async fn check(state: &AppState) -> ApiResult<CheckReport> {
         ..Default::default()
     };
 
+    // Refresh the patcher before reading new bundles or queueing builds.
+    // Only release discovery has a short deadline. Downloads use GitHub's
+    // longer asset timeout and leave the active jar alone on failure.
+    if state.config.desktop_jar.is_none() {
+        match state.desktop.check_for_update().await {
+            Ok(d) => {
+                if let Some(error) = &d.latest_error {
+                    tracing::warn!(%error,"could not check morphe-desktop");
+                }
+                let _ = crate::notifications::desktop(state, &d).await;
+            }
+            Err(e) => report.errors.push(format!("Morphe Desktop: {e:#}")),
+        }
+    }
+
     for s in sources::list(&state.db).await?.into_iter().filter(|s| s.enabled) {
         let refreshed = match sources::refresh(state, s.id).await {
             Ok(v) => v,
@@ -108,8 +123,7 @@ pub async fn check(state: &AppState) -> ApiResult<CheckReport> {
         }
         for profile in app.profiles.iter().filter(|p| p.enabled) {
             match auto_build(state, profile.id).await {
-                Ok(Some(id)) => report.builds_queued.push(id),
-                Ok(None) => {}
+                Ok(ids) => report.builds_queued.extend(ids),
                 Err(e) => report.errors.push(format!("{} / {}: {e}", app.app.name, profile.name)),
             }
         }
@@ -120,11 +134,6 @@ pub async fn check(state: &AppState) -> ApiResult<CheckReport> {
     state.activity.notify_one();
     if let Err(e) = crate::notifications::checked(state, &report).await {
         tracing::warn!(error=?e,"report notification failed")
-    }
-    if state.config.desktop_jar.is_none()
-        && let Ok(Ok(d)) = tokio::time::timeout(Duration::from_secs(8), state.desktop.status()).await
-    {
-        let _ = crate::notifications::desktop(state, &d).await;
     }
     Ok(report)
 }
@@ -164,10 +173,10 @@ pub async fn check_app(state: &AppState, app_id: i64) -> ApiResult<Option<String
 
 /// Queues a build if the profile's target can be had and differs (with
 /// the bundles) from what its last build was made from.
-async fn auto_build(state: &AppState, profile_id: i64) -> ApiResult<Option<i64>> {
+async fn auto_build(state: &AppState, profile_id: i64) -> ApiResult<Vec<i64>> {
     let sel = selection::get(state, profile_id).await?;
     if sel.sources.iter().all(|s| s.bundle_version.is_none()) {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let available = Availability::load(&state.db, &sel.app).await?;
     let version = match &sel.target_version {
@@ -175,28 +184,24 @@ async fn auto_build(state: &AppState, profile_id: i64) -> ApiResult<Option<i64>>
         // No version restrictions: the newest that can be had.
         None => match available.newest() {
             Some(v) => v.to_string(),
-            None => return Ok(None),
+            None => return Ok(vec![]),
         },
     };
     if !available.has(&version) {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let wanted = builds::plan::wanted_codes(&sel, Some(&version));
     let code = if wanted.is_empty() {
         None
     } else {
-        crate::apk_files::pick(&state.db, sel.app.id, Some(&version), &wanted)
+        crate::apk_files::pick(&state.db, sel.app.id, Some(&version), &wanted, false)
             .await?
             .and_then(|apk| apk.version_code)
     };
-    let fingerprint = builds::fingerprint(&version, &sel, code);
-    if builds::last_fingerprint(&state.db, profile_id).await?.as_deref() == Some(fingerprint.as_str()) {
-        return Ok(None);
-    }
-    match builds::enqueue_auto(state, profile_id, &version, &fingerprint).await {
-        Ok(b) => Ok(Some(b.id)),
+    match builds::enqueue_auto(state, &sel, &version, code).await {
+        Ok(ids) => Ok(ids),
         // Already building; the next check looks again.
-        Err(ApiError::Conflict(_)) => Ok(None),
+        Err(ApiError::Conflict(_)) => Ok(vec![]),
         Err(e) => Err(e),
     }
 }

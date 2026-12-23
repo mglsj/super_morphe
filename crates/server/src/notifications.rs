@@ -150,6 +150,7 @@ pub async fn desktop(s: &AppState, d: &crate::morphe::DesktopStatus) -> ApiResul
     }
     if let Some(v) = &d.latest
         && d.fixed_jar.is_none()
+        && !d.installed.iter().any(|t| t.version == *v)
         && d.installed
             .iter()
             .any(|t| t.active && crate::metadata::compare_versions(v, &t.version).is_gt())

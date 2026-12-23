@@ -15,9 +15,12 @@
 
 	$effect(() => {
 		api()
-			.desktop()
+			.checkDesktop()
 			.then((s) => (status = s))
-			.catch((e) => (loadError = errorMessage(e)));
+			.catch(async (e) => {
+				loadError = errorMessage(e);
+				status = await api().desktop().catch(() => null);
+			});
 	});
 
 	const active = $derived(status?.installed.find((v) => v.active));
@@ -28,7 +31,10 @@
 	async function update() {
 		busy = true;
 		const s = await withToast(() => api().updateDesktop(), 'Builds now use the new version');
-		if (s) status = s;
+		if (s) {
+			status = s;
+			loadError = '';
+		}
 		busy = false;
 	}
 
@@ -44,8 +50,8 @@
 	<Card.Header>
 		<Card.Title class="flex items-center gap-2"><Cpu class="size-4" /> morphe-desktop</Card.Title>
 		<Card.Description>
-			The Morphe patcher builds run. It only changes when you update it here; earlier versions are kept to go back
-			to if a new one misbehaves.
+			Update checks install the latest stable release automatically unless you use a fixed JAR.
+			If you roll back, builds use that version until a newer release arrives.
 		</Card.Description>
 		{#if updateAvailable}
 			<Card.Action>
@@ -56,15 +62,16 @@
 	<Card.Content class="grid gap-3 text-sm">
 		{#if loadError}
 			<p class="text-destructive">{loadError}</p>
-		{:else if !status}
+		{/if}
+		{#if !status && !loadError}
 			<Skeleton class="h-10 w-full" />
-		{:else if status.fixed_jar}
+		{:else if status?.fixed_jar}
 			<p>
 				Fixed by <code>MORPHE_DESKTOP_JAR</code>: <span class="font-mono break-all">{status.fixed_jar}</span>
 			</p>
-		{:else}
+		{:else if status}
 			{#if status.installed.length === 0}
-				<p class="text-muted-foreground">Nothing installed yet: the first build downloads the latest version.</p>
+				<p class="text-muted-foreground">The first build or successful update check will install Morphe Desktop.</p>
 			{/if}
 			{#each status.installed as v (v.version)}
 				<div class="flex items-center gap-3">

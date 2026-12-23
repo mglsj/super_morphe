@@ -78,6 +78,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/backup", post(backup::export))
         .route("/tools/desktop", get(tools::desktop))
+        .route("/tools/desktop/check", post(tools::check_desktop))
         .route("/tools/desktop/update", post(tools::update_desktop))
         .route("/tools/desktop/activate", post(tools::activate_desktop))
         .route("/auth/login", post(auth::login))

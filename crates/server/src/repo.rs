@@ -1,7 +1,7 @@
 //! The F-Droid repo at `/repo` and the Obtainium feed at `/obtainium.json`.
 //!
 //! Each app's published profile contributes its last [`KEEP`] successful
-//! builds. The indexes (v1 and v2, as fdroidserver writes them) are made
+//! builds per targeted architecture. The indexes (v1 and v2, as fdroidserver writes them) are made
 //! on demand, signed with the repo's own key, and kept until what they
 //! list changes.
 
@@ -139,7 +139,7 @@ async fn published(db: &SqlitePool) -> ApiResult<Listing> {
          FROM build b JOIN profile p ON p.id = b.profile_id JOIN app a ON a.id = p.app_id
          WHERE p.publish = 1 AND p.enabled = 1 AND b.status = ?1 AND b.built_apk IS NOT NULL
            AND b.artifact_key IS NOT NULL
-           AND b.id IN (SELECT id FROM build WHERE profile_id = p.id AND status = ?1 AND built_apk IS NOT NULL
+           AND b.id IN (SELECT id FROM build WHERE profile_id = p.id AND target_abi IS b.target_abi AND status = ?1 AND built_apk IS NOT NULL
                         AND artifact_key IS NOT NULL ORDER BY id DESC LIMIT ?2)
          ORDER BY b.id DESC",
     )
@@ -233,7 +233,8 @@ impl RepoIndex {
     pub fn obtainium_app(&self, app: &RepoApp) -> Value {
         let settings = json!({
             "appIdOrName": app.package_name,
-            "pickHighestVersionCode": true,
+            // Obtainium filters by nativecode only after grouping the newest version name.
+            "pickHighestVersionCode": false,
             "trySelectingSuggestedVersionCode": false,
             "useVersionCodeAsOSVersion": true,
             "versionDetection": true,

@@ -32,12 +32,12 @@ pub(super) struct Link {
     pub url: String,
 }
 
-async fn fetch(http: &reqwest::Client, package: &str) -> anyhow::Result<Vec<u8>> {
+async fn fetch(http: &reqwest::Client, package: &str, abi: Option<&str>) -> anyhow::Result<Vec<u8>> {
     let res = http
         .get(format!("{VERSIONS_URL}{package}"))
         .header("x-cv", "3172501")
-        .header("x-sv", "29")
-        .header("x-abis", "arm64-v8a,armeabi-v7a,armeabi,x86,x86_64")
+        .header("x-sv", if abi.is_some() { "35" } else { "29" })
+        .header("x-abis", abi.unwrap_or("arm64-v8a,armeabi-v7a,armeabi,x86,x86_64"))
         .header("x-gp", "1")
         .timeout(std::time::Duration::from_secs(60))
         .send()
@@ -49,15 +49,16 @@ async fn fetch(http: &reqwest::Client, package: &str) -> anyhow::Result<Vec<u8>>
     Ok(res.bytes().await?.to_vec())
 }
 
-/// Reads the download links from a versions response. "-SECONDARY"
-/// entries (alternative builds) are skipped.
-pub(super) fn parse(body: &[u8]) -> Vec<Link> {
+/// Include alternative builds only when looking for a specific version code.
+fn parse(body: &[u8], alternatives: bool) -> Vec<Link> {
     let mut out = Vec::new();
     for v in VERSION.captures_iter(body) {
         let version = String::from_utf8_lossy(&v[1]).into_owned();
-        if version.ends_with("-SECONDARY") {
-            continue;
-        }
+        let version = match version.strip_suffix("-SECONDARY") {
+            Some(name) if alternatives => name.to_owned(),
+            Some(_) => continue,
+            None => version,
+        };
         let Some(link) = LINK.captures_at(body, v.get(0).unwrap().end()) else {
             continue;
         };
@@ -85,7 +86,7 @@ fn version_code(url: &str) -> Option<i64> {
 
 pub(super) async fn versions(http: &reqwest::Client, package: &str) -> anyhow::Result<Vec<RemoteVersion>> {
     let mut versions: Vec<RemoteVersion> = Vec::new();
-    for l in parse(&fetch(http, package).await?) {
+    for l in parse(&fetch(http, package, None).await?, false) {
         if !versions.iter().any(|v| v.version == l.version) {
             versions.push(RemoteVersion {
                 version: l.version,
@@ -101,14 +102,18 @@ pub(super) async fn download(
     http: &reqwest::Client,
     package: &str,
     version: &RemoteVersion,
+    abi: Option<&str>,
     dir: &Path,
 ) -> anyhow::Result<PathBuf> {
     // Links expire, so look the version up again.
-    let links = parse(&fetch(http, package).await?);
+    let links = parse(&fetch(http, package, abi).await?, abi.is_some());
     let link = links
         .iter()
-        .find(|l| l.version == version.version)
-        .with_context(|| format!("APKPure no longer offers version {}", version.version))?;
+        .find(|l| l.version == version.version && (abi.is_none() || l.version_code == version.version_code))
+        .with_context(|| match (abi, version.version_code) {
+            (Some(a), Some(c)) => format!("APKPure doesn't list {} version code {c} ({a})", version.version),
+            _ => format!("APKPure no longer offers version {}", version.version),
+        })?;
     let dest = dir.join(format!(
         "{package}-{}.{}",
         version.version,
@@ -153,7 +158,8 @@ mod tests {
         let mut body = record("21.23.492", "APKJ", &token);
         body.extend(record("21.50.522-SECONDARY", "APKJ", &token));
         body.extend(record("21.49.127", "XAPKJ", "bm90IGEgdG9rZW4"));
-        let links = parse(&body);
+        assert_eq!(parse(&body, true)[1].version, "21.50.522");
+        let links = parse(&body, false);
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].version, "21.23.492");
         assert_eq!(links[0].version_code, Some(1561177001));

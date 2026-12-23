@@ -49,6 +49,16 @@ Without `SECRET_KEY` a key file is created in the data volume; keep it with the 
 
 The first APK of an app records its signing certificate; later APKs signed with a different key are refused, so a tampered mirror download can't slip in.
 
+### Morphe Desktop updates
+
+Scheduled checks, **Check now**, and opening **Settings** download and activate new stable Morphe Desktop releases. If a download fails, builds keep using the current JAR and the next check retries. Use **Settings → morphe-desktop → Use this** to roll back until a newer release arrives. Set `MORPHE_DESKTOP_JAR` to a fixed JAR path to disable automatic updates.
+
+### Facebook and other apps with separate ARM builds
+
+When the selected patches specify distinct ARM64 and ARMv7 version codes, **Build** queues one job per enabled ARM architecture. Use the profile's Build button without choosing a specific APK. Each job checks stored files and then the configured stores for its exact code. If a store lacks one build, the other can still publish. Upload the missing code from APKMirror or let the next automatic check retry it.
+
+Both signed APKs appear under one package in the F-Droid repo. For an existing Obtainium import, turn off **Pick highest version code** and **Try selecting suggested version code** so Obtainium can compare architectures within the latest version name. New imports already use those settings.
+
 ## Back up your keys
 
 Android only installs an update signed with the same key as the installed app, so lose the key and every app must be reinstalled.

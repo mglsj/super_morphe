@@ -114,6 +114,18 @@
 		{/if}
 	</div>
 
+	{#if build.plan?.architecture_warning}
+		<div role="status" class="border-warning/40 bg-warning/5 text-warning grid gap-2 rounded-lg border p-4 text-sm">
+			<p>{build.plan.architecture_warning}</p>
+			<div class="flex flex-wrap gap-4">
+				<a class="underline" href={apkMirrorUrl(build.package_name, build.app_version)} target="_blank" rel="noopener noreferrer">
+					Find an ARM64 APK on APKMirror
+				</a>
+				<a class="underline" href="/apps/{build.app_id}">Upload an APK</a>
+			</div>
+		</div>
+	{/if}
+
 	{#if build.error}
 		<div class="grid gap-3">
 			<Alert.Root variant="destructive">

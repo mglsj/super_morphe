@@ -68,6 +68,8 @@ pub struct BuildPlan {
     pub skipped: Vec<String>,
     /// Architectures kept; all when absent.
     pub abis: Option<Vec<String>>,
+    #[serde(default)]
+    pub architecture_warning: Option<String>,
     pub force: bool,
 }
 
@@ -93,7 +95,7 @@ pub struct BuildView {
     pub status: BuildStatus,
     pub apk_file_id: Option<i64>,
     pub app_version: Option<String>,
-    /// The version an automatic build was queued for.
+    /// Version fixed at queue time for automatic and architecture-specific builds.
     pub target_version: Option<String>,
     /// The patched APK's version code: the original's, raised for rebuilds.
     pub version_code: Option<i64>,
@@ -296,27 +298,63 @@ pub async fn enqueue(
     trigger: BuildTrigger,
     apk_file_id: Option<i64>,
 ) -> Result<BuildView> {
-    insert(state, profile_id, trigger, apk_file_id, None).await
+    let mut targets = Vec::new();
+    if apk_file_id.is_none() {
+        let sel = crate::selection::get(state, profile_id).await?;
+        if let Some(version) = &sel.target_version {
+            targets = variant_targets(&sel, version);
+        }
+    }
+    let ids = insert(state, profile_id, trigger, apk_file_id, targets).await?;
+    get(&state.db, *ids.last().unwrap()).await
 }
 
-/// Queues an automatic build of `version`, made because the profile's
-/// [`fingerprint`] changed to `fingerprint`.
-pub async fn enqueue_auto(state: &AppState, profile_id: i64, version: &str, fingerprint: &str) -> Result<BuildView> {
-    insert(
-        state,
-        profile_id,
-        BuildTrigger::Auto,
-        None,
-        Some(AutoTarget { version, fingerprint }),
-    )
-    .await
+struct Target {
+    version: String,
+    fingerprint: String,
+    variant: Option<(&'static str, i64)>,
 }
 
-/// What an automatic build is for: the version and the [`fingerprint`]
-/// that made it due.
-struct AutoTarget<'a> {
-    version: &'a str,
-    fingerprint: &'a str,
+fn variant_targets(sel: &crate::selection::ProfileSelection, version: &str) -> Vec<Target> {
+    plan::variants(sel, version)
+        .into_iter()
+        .map(|(abi, code)| Target {
+            version: version.into(),
+            fingerprint: fingerprint(version, sel, Some(code)),
+            variant: Some((abi, code)),
+        })
+        .collect()
+}
+
+pub(crate) async fn enqueue_auto(
+    state: &AppState,
+    sel: &crate::selection::ProfileSelection,
+    version: &str,
+    code: Option<i64>,
+) -> Result<Vec<i64>> {
+    let profile_id = sel.profile.id;
+    let mut targets = variant_targets(sel, version);
+    if targets.is_empty() {
+        targets.push(Target {
+            version: version.into(),
+            fingerprint: fingerprint(version, sel, code),
+            variant: None,
+        });
+    }
+    let mut pending = Vec::new();
+    for target in targets {
+        if last_fingerprint(&state.db, profile_id, target.variant.map(|v| v.0))
+            .await?
+            .as_ref()
+            != Some(&target.fingerprint)
+        {
+            pending.push(target);
+        }
+    }
+    if pending.is_empty() {
+        return Ok(vec![]);
+    }
+    insert(state, profile_id, BuildTrigger::Auto, None, pending).await
 }
 
 /// A matching APK variant and the bundle contents can change independently of version names.
@@ -335,13 +373,14 @@ pub fn fingerprint(app_version: &str, sel: &crate::selection::ProfileSelection, 
 /// detection. Cancelled builds don't count, nor builds that failed without
 /// an APK (a store was down, or a manual build stopped early): the next
 /// check tries again.
-pub async fn last_fingerprint(db: &SqlitePool, profile_id: i64) -> Result<Option<String>> {
+async fn last_fingerprint(db: &SqlitePool, profile_id: i64, abi: Option<&str>) -> Result<Option<String>> {
     let fp: Option<String> = sqlx::query_scalar(
-        "SELECT fingerprint FROM build WHERE profile_id = ? AND fingerprint IS NOT NULL AND status != ?
+        "SELECT fingerprint FROM build WHERE profile_id = ? AND target_abi IS ? AND fingerprint IS NOT NULL AND status != ?
              AND NOT (status = ? AND apk_file_id IS NULL)
          ORDER BY id DESC LIMIT 1",
     )
     .bind(profile_id)
+    .bind(abi)
     .bind(BuildStatus::Cancelled)
     .bind(BuildStatus::Failed)
     .fetch_optional(db)
@@ -354,8 +393,8 @@ async fn insert(
     profile_id: i64,
     trigger: BuildTrigger,
     apk_file_id: Option<i64>,
-    target: Option<AutoTarget<'_>>,
-) -> Result<BuildView> {
+    targets: Vec<Target>,
+) -> Result<Vec<i64>> {
     let profile = profiles::get(&state.db, profile_id).await?;
     let requested_key = if let Some(id) = apk_file_id {
         let apk = apk_files::load(&state.db, id).await?;
@@ -367,37 +406,54 @@ async fn insert(
         None
     };
     // Check the object identity too, in case a deleted APK's row id was reused.
-    // A unique index allows one queued or running build per profile.
-    let id = match sqlx::query(
-        "INSERT INTO build (profile_id, trigger, status, apk_file_id, target_version, fingerprint, queued_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, unixepoch()
-         WHERE ?4 IS NULL OR EXISTS (SELECT 1 FROM apk_file WHERE id = ?4 AND file_key = ?7)",
-    )
-    .bind(profile_id)
-    .bind(trigger)
-    .bind(BuildStatus::Queued)
-    .bind(apk_file_id)
-    .bind(target.as_ref().map(|t| t.version))
-    .bind(target.as_ref().map(|t| t.fingerprint))
-    .bind(requested_key)
-    .execute(&state.db)
-    .await
-    {
-        Ok(r) if r.rows_affected() == 0 => return Err(ApiError::NotFound),
-        Ok(r) => r.last_insert_rowid(),
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(ApiError::Conflict("this profile already has a build queued or running"));
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let active: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM build WHERE profile_id=? AND status IN ('queued','running'))")
+            .bind(profile_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if active {
+        return Err(ApiError::Conflict("this profile already has a build queued or running"));
+    }
+    let mut ids = Vec::new();
+    // A plain build has one row without a pinned target.
+    let plain = targets.is_empty().then_some(None);
+    for target in targets.iter().map(Some).chain(plain) {
+        let variant = target.and_then(|t| t.variant);
+        let result = sqlx::query(
+            "INSERT INTO build (profile_id, trigger, status, apk_file_id, target_version, fingerprint,
+                                queued_at, target_abi, target_code)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, unixepoch(), ?8, ?9
+             WHERE ?4 IS NULL OR EXISTS (SELECT 1 FROM apk_file WHERE id = ?4 AND file_key = ?7)",
+        )
+        .bind(profile_id)
+        .bind(trigger)
+        .bind(BuildStatus::Queued)
+        .bind(apk_file_id)
+        .bind(target.map(|t| &t.version))
+        .bind(target.map(|t| &t.fingerprint))
+        .bind(&requested_key)
+        .bind(variant.map(|v| v.0))
+        .bind(variant.map(|v| v.1))
+        .execute(&mut *tx)
+        .await;
+        match result {
+            Ok(r) if r.rows_affected() == 0 => return Err(ApiError::NotFound),
+            Ok(r) => ids.push(r.last_insert_rowid()),
+            Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => return Err(ApiError::NotFound),
+            Err(e) => return Err(e.into()),
         }
-        Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => return Err(ApiError::NotFound),
-        Err(e) => return Err(e.into()),
-    };
-    state.builds.send(Event::Build {
-        id,
-        profile_id,
-        status: BuildStatus::Queued,
-    });
+    }
+    tx.commit().await?;
+    for &id in &ids {
+        state.builds.send(Event::Build {
+            id,
+            profile_id,
+            status: BuildStatus::Queued,
+        });
+    }
     state.builds.wake.notify_one();
-    get(&state.db, id).await
+    Ok(ids)
 }
 
 /// Queues the same profile with the same APK again. The current selection
@@ -407,6 +463,32 @@ pub async fn rebuild(state: &AppState, id: i64) -> Result<BuildView> {
     // The worker records the APK and its version together when it picks one.
     if old.apk_file_id.is_none() && old.app_version.is_some() {
         return Err(ApiError::Conflict("the APK this build used has been deleted"));
+    }
+    // Preserve the architecture when rebuilding a single member of a pair.
+    if let Some(version) = &old.target_version {
+        let abi: Option<String> = sqlx::query_scalar("SELECT target_abi FROM build WHERE id=?")
+            .bind(id)
+            .fetch_one(&state.db)
+            .await?;
+        if let Some(abi) = abi {
+            let sel = crate::selection::get(state, old.profile_id).await?;
+            if let Some(target) = variant_targets(&sel, version)
+                .into_iter()
+                .find(|t| t.variant.is_some_and(|(a, _)| a == abi))
+            {
+                let ids = insert(state, old.profile_id, BuildTrigger::Rebuild, None, vec![target]).await?;
+                return get(&state.db, ids[0]).await;
+            }
+        }
+    }
+    // A failed version-code mismatch must not keep reusing the incompatible APK.
+    if old.missing_apk.is_some() && old.apk_file_id.is_some() {
+        let sel = crate::selection::get(state, old.profile_id).await?;
+        if let Some(version) = &sel.target_version
+            && !variant_targets(&sel, version).is_empty()
+        {
+            return enqueue(state, old.profile_id, BuildTrigger::Rebuild, None).await;
+        }
     }
     enqueue(state, old.profile_id, BuildTrigger::Rebuild, old.apk_file_id).await
 }

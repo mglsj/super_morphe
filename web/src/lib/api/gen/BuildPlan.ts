@@ -17,4 +17,4 @@ skipped: Array<string>,
 /**
  * Architectures kept; all when absent.
  */
-abis: Array<string> | null, force: boolean, };
+abis: Array<string> | null, architecture_warning: string | null, force: boolean, };
