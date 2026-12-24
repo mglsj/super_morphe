@@ -45,7 +45,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY .cargo .cargo
 COPY crates crates
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# Parallel targets must not unpack crates into the same registry directory.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=registry-$TARGETPLATFORM \
     --mount=type=cache,target=/src/target,id=target-$TARGETPLATFORM \
     set -eu; \
     xx-cargo build --release --locked -p supermorph; \
