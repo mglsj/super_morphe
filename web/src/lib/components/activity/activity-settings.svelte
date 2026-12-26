@@ -3,7 +3,7 @@
 	import { api, type AgentSettings, type Preferences } from '#lib/api/client.js';
 	import { withToast } from '#lib/toast.js';
 	import { timeAgo } from '#lib/format.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,10 +16,14 @@
 	import Bell from '@lucide/svelte/icons/bell';
 	import Plug from '@lucide/svelte/icons/plug';
 
+	/** One half of it: what to be told about, or access for MCP clients. */
+	let { part }: { part: 'notifications' | 'agents' } = $props();
+
 	let preferences = $state<Preferences>();
 	let agents = $state<AgentSettings>();
 	let name = $state('');
 	let days = $state(30);
+	let forever = $state(false);
 	let scopes = $state(['read']);
 	let secret = $state('');
 	let revoking = $state<number | null>(null);
@@ -45,12 +49,17 @@
 		const host = location.hostname.replace(/^\[|\]$/g, '');
 		return host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.includes(':');
 	});
+	function lifetime(c: AgentSettings['credentials'][number]) {
+		if (c.revoked_at) return 'Revoked';
+		if (c.expires_at === null) return 'Never expires';
+		return (c.expires_at * 1000 > Date.now() ? 'Expires ' : 'Expired ') + timeAgo(c.expires_at);
+	}
 	async function refresh() {
 		agents = await withToast(() => api().agents());
 	}
 	onMount(() => {
-		void refresh();
-		void withToast(() => api().notifications('all', '', 0, 0)).then(f => preferences = f?.preferences);
+		if (part === 'agents') void refresh();
+		else void withToast(() => api().notifications('all', '', 0, 0)).then(f => preferences = f?.preferences);
 	});
 	async function update(action: () => Promise<unknown>) {
 		busy = true;
@@ -59,92 +68,94 @@
 	async function create(event: SubmitEvent) {
 		event.preventDefault();
 		await update(async () => {
-			const result = await withToast(() => api().createAgent(name,days,scopes));
+			const result = await withToast(() => api().createAgent(name, forever ? null : days, scopes));
 			if (result) {
 				secret = result.token;
 				name = '';
 				scopes = ['read'];
 				days = 30;
+				forever = false;
 			}
 		});
 	}
 </script>
 
-<Card.Root id="notifications">
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><Bell class="size-4" /> Notifications</Card.Title>
-		<Card.Description>Failures and unresolved issues stay visible until resolved or dismissed.</Card.Description>
-	</Card.Header>
-	{#if preferences}
-		<Card.Content class="grid gap-4">
-			{#each options as [key,label]}
-				<div class="flex items-center justify-between gap-3">
-					<Label for={'notice-' + key}>{label}</Label>
-					<Switch id={'notice-' + key} bind:checked={preferences[key]} />
-				</div>
-			{/each}
-			<Label for="retention">History in days</Label>
-			<Input id="retention" type="number" min={1} max={365} class="max-w-32" bind:value={preferences.retention} />
-			<Button class="justify-self-start" onclick={() => preferences && withToast(() => api().savePreferences(preferences!), 'Preferences saved')}>Save preferences</Button>
-		</Card.Content>
-	{/if}
-</Card.Root>
-
-<Card.Root id="agents">
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><Plug class="size-4" /> Agent access</Card.Title>
-		<Card.Description>Connect MCP clients over Streamable HTTP. Use HTTPS for remote connections.</Card.Description>
-	</Card.Header>
-	{#if agents}
-		<Card.Content class="grid min-w-0 grid-cols-1 gap-4">
-			<div class="flex items-center justify-between">
-				<Label for="enable-mcp">Enable MCP</Label>
-				<Switch id="enable-mcp" checked={agents.enabled} disabled={busy}
-					onCheckedChange={enabled => update(() => withToast(() => api().enableAgents(enabled)))} />
-			</div>
-			{#if agents.enabled}
-				<div class="flex items-center justify-between gap-2">
-					<code class="break-all">{endpoint}</code>
-					<CopyButton text={() => endpoint} title="Copy endpoint" />
-				</div>
-				{#if unreachable}
-					<p class="text-warning text-sm">
-						MCP clients can't connect through {location.host}. Set BASE_URL on the server to this address, or connect
-						through the server's IP address.
-					</p>
-				{/if}
-				<p class="text-muted-foreground text-sm">Set the Authorization header to Bearer followed by the token. Keep it in your client's secret store.</p>
-				<Button class="justify-self-start" onclick={() => creating = true}>Create agent token</Button>
-			{/if}
-			{#each agents.credentials as credential}
-				<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-					<div class="min-w-0 text-sm break-all">
-						<p class="font-medium">{credential.name} · #{credential.id}</p>
-						<p>{credential.scopes}</p>
-						<p class="text-muted-foreground text-xs">{credential.revoked_at ? 'Revoked' : 'Expires ' + timeAgo(credential.expires_at)} · {credential.last_used ? 'Used ' + timeAgo(credential.last_used) : 'Never used'}</p>
+{#if part === 'notifications'}
+	<Disclosure id="notifications" icon={Bell} hue="home" title="Notifications" summary="What to be told about">
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<p class="text-muted-foreground min-w-60 flex-1">Failures and unresolved issues stay visible until resolved or dismissed.</p>
+		</div>
+		{#if preferences}
+			<div class="grid gap-4">
+				{#each options as [key,label]}
+					<div class="flex items-center justify-between gap-3">
+						<Label for={'notice-' + key}>{label}</Label>
+						<Switch id={'notice-' + key} bind:checked={preferences[key]} />
 					</div>
-					{#if !credential.revoked_at}
-						<Button variant="destructive" size="sm" onclick={() => revoking = credential.id}>Revoke</Button>
-					{/if}
-				</div>
-			{/each}
-			<div class="flex items-center justify-between border-t pt-3">
-				<h3 class="font-medium">Recent tool calls</h3>
-				<Button variant="outline" size="sm" onclick={refresh}>Refresh activity</Button>
-			</div>
-			<div class="max-h-64 overflow-y-auto text-xs">
-				{#each agents.audit as entry}
-					<div class="flex flex-wrap justify-between gap-1 border-b py-2 break-all">
-						<span>{entry.actor} · {entry.tool}{entry.target ? ' #' + entry.target : ''}</span>
-						<span>{entry.result} · {timeAgo(entry.created_at)}</span>
-					</div>
-				{:else}
-					<p class="text-muted-foreground">No tool calls yet.</p>
 				{/each}
+				<Label for="retention">History in days</Label>
+				<Input id="retention" type="number" min={1} max={365} class="max-w-32" bind:value={preferences.retention} />
+				<Button class="justify-self-start" onclick={() => preferences && withToast(() => api().savePreferences(preferences!), 'Preferences saved')}>Save preferences</Button>
 			</div>
-		</Card.Content>
-	{/if}
-</Card.Root>
+		{/if}
+	</Disclosure>
+
+{:else}
+	<Disclosure id="agents" icon={Plug} title="Access for AI agents" summary={agents ? (agents.enabled ? 'On' : 'Off') : undefined}>
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<p class="text-muted-foreground min-w-60 flex-1">Connect MCP clients over Streamable HTTP. Use HTTPS for remote connections.</p>
+		</div>
+		{#if agents}
+			<div class="grid min-w-0 grid-cols-1 gap-4">
+				<div class="flex items-center justify-between">
+					<Label for="enable-mcp">Enable MCP</Label>
+					<Switch id="enable-mcp" checked={agents.enabled} disabled={busy}
+						onCheckedChange={enabled => update(() => withToast(() => api().enableAgents(enabled)))} />
+				</div>
+				{#if agents.enabled}
+					<div class="flex items-center justify-between gap-2">
+						<code class="break-all">{endpoint}</code>
+						<CopyButton text={() => endpoint} title="Copy endpoint" />
+					</div>
+					{#if unreachable}
+						<p class="text-warning text-sm">
+							MCP clients can't connect through {location.host}. Set BASE_URL on the server to this address, or connect
+							through the server's IP address.
+						</p>
+					{/if}
+					<p class="text-muted-foreground text-sm">Set the Authorization header to Bearer followed by the token. Keep it in your client's secret store.</p>
+					<Button class="justify-self-start" onclick={() => creating = true}>Create agent token</Button>
+				{/if}
+				{#each agents.credentials as credential}
+					<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+						<div class="min-w-0 text-sm break-all">
+							<p class="font-medium">{credential.name} · #{credential.id}</p>
+							<p>{credential.scopes}</p>
+							<p class="text-muted-foreground text-xs">{lifetime(credential)} · {credential.last_used ? 'Used ' + timeAgo(credential.last_used) : 'Never used'}</p>
+						</div>
+						{#if !credential.revoked_at}
+							<Button variant="destructive" size="sm" onclick={() => revoking = credential.id}>Revoke</Button>
+						{/if}
+					</div>
+				{/each}
+				<div class="flex items-center justify-between border-t pt-3">
+					<h3 class="font-medium">Recent tool calls</h3>
+					<Button variant="outline" size="sm" onclick={refresh}>Refresh activity</Button>
+				</div>
+				<div class="max-h-64 overflow-y-auto text-xs">
+					{#each agents.audit as entry}
+						<div class="flex flex-wrap justify-between gap-1 border-b py-2 break-all">
+							<span>{entry.actor} · {entry.tool}{entry.target ? ' #' + entry.target : ''}</span>
+							<span>{entry.result} · {timeAgo(entry.created_at)}</span>
+						</div>
+					{:else}
+						<p class="text-muted-foreground">No tool calls yet.</p>
+					{/each}
+				</div>
+			</div>
+		{/if}
+	</Disclosure>
+{/if}
 
 <ConfirmDialog bind:open={() => revoking !== null, (v) => { if (!v) revoking = null; }}
 	title="Revoke agent token?" description="Clients using this token will lose access." confirm="Revoke token" destructive {busy}
@@ -152,7 +163,7 @@
 		if (await withToast(() => api().revokeAgent(revoking!))) revoking = null;
 	})} />
 
-<Dialog.Root open={creating} onOpenChange={v => { if (!busy) {creating = v; secret = ''; scopes = ['read']; name = ''; days = 30;} }}>
+<Dialog.Root open={creating} onOpenChange={v => { if (!busy) {creating = v; secret = ''; scopes = ['read']; name = ''; days = 30; forever = false;} }}>
 	<Dialog.Content class="max-h-[90svh] overflow-y-auto">
 		<Dialog.Header>
 			<Dialog.Title>{secret ? 'Save your token' : 'Create agent token'}</Dialog.Title>
@@ -167,7 +178,12 @@
 				<Label for="agent-name">Agent name</Label>
 				<Input id="agent-name" required maxlength={80} bind:value={name} />
 				<Label for="agent-days">Expires in days</Label>
-				<Input id="agent-days" type="number" required min={1} max={365} bind:value={days} />
+				<Input id="agent-days" type="number" required min={1} max={365} disabled={forever} bind:value={days} />
+				<div class="flex items-center gap-3">
+					<Checkbox id="agent-forever" bind:checked={forever} />
+					<Label for="agent-forever">Never expires</Label>
+				</div>
+				{#if forever}<p class="text-muted-foreground text-sm">It works until you revoke it, so anyone who gets hold of it keeps access until then.</p>{/if}
 				{#each agents?.scopes ?? [] as scope}
 					<div class="flex items-center gap-3">
 						<Checkbox id={'agent-' + scope} checked={scopes.includes(scope)}

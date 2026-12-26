@@ -26,6 +26,7 @@ use crate::{
     repo, secrets,
 };
 
+// The app's old name: backups made before it was renamed must still open.
 const MANIFEST: &str = "supermorph-backup.json";
 const DB_ENTRY: &str = "supermorph.db";
 const FILES: &str = "files/";
@@ -164,7 +165,7 @@ struct Unpacked {
 }
 
 fn unpack(zip: &Path, passphrase: &str, dir: &Path) -> ApiResult<Unpacked> {
-    let not_backup = || ApiError::BadRequest("this is not a SuperMorph backup".into());
+    let not_backup = || ApiError::BadRequest("this is not a SuperMorphe backup".into());
     let file = std::fs::File::open(zip).context("opening the backup")?;
     let mut archive = ZipArchive::new(file).map_err(|_| not_backup())?;
     let manifest: Manifest = {
@@ -243,7 +244,7 @@ pub async fn restore(state: &AppState, zip: &Path, passphrase: &str) -> ApiResul
     let copy = open(&unpacked.db).await?;
     sqlx::migrate!("./migrations").run(&copy).await.map_err(|e| {
         ApiError::BadRequest(format!(
-            "the backup's database can't be used (made by a newer SuperMorph?): {e}"
+            "the backup's database can't be used (made by a newer SuperMorphe?): {e}"
         ))
     })?;
     if !auth::admin_exists(&copy).await? {
@@ -380,6 +381,7 @@ async fn tidy_after_restore(db: &mut sqlx::SqliteConnection) -> anyhow::Result<(
     .execute(&mut *db)
     .await?;
     sqlx::query("DELETE FROM apk_file").execute(&mut *db).await?;
+    sqlx::query("DELETE FROM store_icon").execute(&mut *db).await?;
     let tools: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM tool_version")
         .fetch_all(&mut *db)
         .await?;

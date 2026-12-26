@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# SuperMorph image: the server, the built web UI, the metadata helper and a
+# SuperMorphe image: the server, the built web UI, the metadata helper and a
 # Java 21 runtime (Temurin: Oracle's JDK can't sign patched APKs).
-# Build: docker build -t supermorph . (or docker compose build)
+# Build: docker build -t supermorphe . (or docker compose build)
 
 # The web UI and the helper are the same on every platform: build them once.
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS web
@@ -49,31 +49,31 @@ COPY crates crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=registry-$TARGETPLATFORM \
     --mount=type=cache,target=/src/target,id=target-$TARGETPLATFORM \
     set -eu; \
-    xx-cargo build --release --locked -p supermorph; \
-    bin="target/$(xx-cargo --print-target-triple)/release/supermorph"; \
+    xx-cargo build --release --locked -p supermorphe; \
+    bin="target/$(xx-cargo --print-target-triple)/release/supermorphe"; \
     xx-verify "$bin"; \
-    cp "$bin" /supermorph
+    cp "$bin" /supermorphe
 
 # The JDK, not the JRE: signing the F-Droid index uses jdk.security.jarsigner
 # (module jdk.jartool), which the JRE leaves out.
 FROM eclipse-temurin:21-jdk AS runtime
-LABEL org.opencontainers.image.title="SuperMorph" \
+LABEL org.opencontainers.image.title="SuperMorphe" \
       org.opencontainers.image.description="Self-hosted server that patches Android apps with Morphe and serves them to your devices"
 # The base image's "ubuntu" user has UID 1000; the app takes it over.
 RUN userdel --remove ubuntu 2>/dev/null || true; \
-    useradd --system --uid 1000 --home-dir /data --create-home supermorph
+    useradd --system --uid 1000 --home-dir /data --create-home supermorphe
 # Read-only for the app (owned by root); only /data is written.
-COPY --link --from=server /supermorph /usr/local/bin/supermorph
+COPY --link --from=server /supermorphe /usr/local/bin/supermorphe
 COPY --link --from=web /src/web/build /app/web
-COPY --link --from=helper /src/helper/build/supermorph-helper.jar /app/supermorph-helper.jar
+COPY --link --from=helper /src/helper/build/supermorphe-helper.jar /app/supermorphe-helper.jar
 ENV DATA_DIR=/data \
     WEB_DIR=/app/web \
-    HELPER_JAR=/app/supermorph-helper.jar \
+    HELPER_JAR=/app/supermorphe-helper.jar \
     JAVA_BIN=java \
     BIND=0.0.0.0:8080
-USER supermorph
+USER supermorphe
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
-ENTRYPOINT ["supermorph"]
+ENTRYPOINT ["supermorphe"]

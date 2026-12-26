@@ -63,7 +63,8 @@ impl Secrets {
     }
 
     /// `SECRET_KEY` is chosen by a person, so it goes through Argon2 (with a
-    /// fixed salt: the same text must give the same key on every start).
+    /// fixed salt: the same text must give the same key on every start,
+    /// which is why it still has the app's old name).
     fn from_passphrase(text: &str) -> anyhow::Result<Self> {
         let mut key = [0u8; 32];
         argon2::Argon2::default()

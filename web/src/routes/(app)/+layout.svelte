@@ -29,8 +29,17 @@
 		notifications: 'Notifications', apps: 'Apps', sources: 'Patch sources', builds: 'Builds', settings: 'Settings'
 	};
 	const section = $derived(sections[page.url.pathname.split('/')[1]] ?? 'Dashboard');
+	/** Which of the section colours the page uses. */
+	const hue = $derived(
+		{ apps: 'apps', sources: 'sources', builds: 'builds', settings: 'settings' }[page.url.pathname.split('/')[1]] ?? 'home'
+	);
 	const parts = $derived(page.url.pathname.split('/'));
-	const detail = $derived(parts[3] === 'profiles' ? 'Patches' : parts[2] ? '#' + parts[2] : null);
+	const detail = $derived(parts[3] === 'profiles' ? 'Patches' : parts[2] ? (page.data.app?.name ?? '#' + parts[2]) : null);
+	// On the root, so dialogs and menus (rendered outside the page) get it too.
+	$effect(() => {
+		document.documentElement.dataset.section = hue;
+		return () => delete document.documentElement.dataset.section;
+	});
 	let open = $state(initiallyOpen);
 	let content: HTMLDivElement;
 

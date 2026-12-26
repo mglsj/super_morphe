@@ -8,9 +8,9 @@ export async function load({ fetch, params, url }) {
 	const client = api(fetch);
 	try {
 		const id = Number(params.id);
-		const [app, sources, apks, builds, versions] = await Promise.all([
+		const [app, appSources, apks, builds, versions] = await Promise.all([
 			client.app(id),
-			client.sources(),
+			client.appSources(id),
 			client.apks(id),
 			client.builds({ app_id: id, limit: _RECENT }),
 			client.appVersions(id)
@@ -18,7 +18,7 @@ export async function load({ fetch, params, url }) {
 		const selections = await Promise.all(app.profiles.map((p) => client.selection(p.id)));
 		const wanted = Number(url.searchParams.get('profile'));
 		const profileId = app.profiles.some((p) => p.id === wanted) ? wanted : app.profiles[0]?.id;
-		return { app, sources, selections, profileId, apks, builds, versions };
+		return { app, appSources, selections, profileId, apks, builds, versions };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 404) error(404, 'App not found');
 		throw e;

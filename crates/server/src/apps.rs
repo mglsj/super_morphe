@@ -65,8 +65,6 @@ pub struct App {
     /// When the stores were last asked for versions, and why that failed.
     pub checked_at: Option<i64>,
     pub check_error: Option<String>,
-    /// A build has an icon taken from its APK, served at `/api/apps/<id>/icon`.
-    pub has_icon: bool,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -170,16 +168,13 @@ pub struct AvailableSource {
 macro_rules! select_apps {
     ($rest:literal) => {
         concat!(
-            "SELECT id, package_name, name, icon_color, apk_source, signer_sha256, checked_at, check_error, \
-             EXISTS (SELECT 1 FROM build b JOIN profile p ON p.id = b.profile_id \
-                     WHERE p.app_id = app.id AND b.icon_key IS NOT NULL) AS has_icon \
-             FROM app ",
+            "SELECT id, package_name, name, icon_color, apk_source, signer_sha256, checked_at, check_error FROM app ",
             $rest
         )
     };
 }
 
-fn valid_package_name(p: &str) -> bool {
+pub(crate) fn valid_package_name(p: &str) -> bool {
     let parts: Vec<&str> = p.split('.').collect();
     p.len() <= 255
         && parts.len() >= 2
@@ -254,6 +249,9 @@ pub async fn available(state: &AppState) -> Result<Vec<AvailablePackage>> {
     let mut by_pkg: BTreeMap<String, AvailablePackage> = BTreeMap::new();
     for b in pinned_bundles(state).await?.into_iter().filter(|b| b.enabled) {
         for s in package_summaries(&b.meta.patches) {
+            if !b.apps.uses(&s.package_name) {
+                continue;
+            }
             let entry = by_pkg
                 .entry(s.package_name.clone())
                 .or_insert_with(|| AvailablePackage {

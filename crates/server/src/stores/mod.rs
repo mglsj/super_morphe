@@ -4,6 +4,7 @@
 //! certificate matches the app's pinned one (see `apk_files`).
 
 mod apkpure;
+mod icon;
 mod play;
 
 use std::path::{Path, PathBuf};
@@ -33,7 +34,14 @@ impl Store {
     }
 }
 
-/// A version a store offers.
+/// Whether two version codes are the same build to Morphe, which compares
+/// the low 32 bits (the high ones are Android's rarely used major version).
+pub fn same_code(a: i64, b: i64) -> bool {
+    a as i32 == b as i32
+}
+
+/// A build a store offers: one version name can have several, told apart by
+/// their version codes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteVersion {
     pub version: String,
@@ -50,10 +58,10 @@ pub struct PlayAccount {
     pub device: String,
 }
 
-/// Device profile used when none is chosen: an arm64 Pixel.
 /// Why Google Play can't be used.
 pub const NO_PLAY_ACCOUNT: &str = "no Google Play account is set up (Settings)";
 
+/// Device profile used when none is chosen: an arm64 Pixel.
 pub const DEFAULT_PLAY_DEVICE: &str = "px_9a";
 
 /// Device profiles (gpapi codenames) Play can be asked to serve for. The
@@ -72,7 +80,7 @@ pub trait AppStores: Send + Sync {
     /// token and checks the account can log in.
     async fn play_sign_in(&self, email: &str, oauth_token: &str, device: &str) -> anyhow::Result<PlayAccount>;
 
-    /// Versions `store` offers for `package`, newest first. Play offers only
+    /// Builds `store` offers for `package`, newest first. Play offers only
     /// the latest; `play` is needed for it.
     async fn versions(
         &self,
@@ -82,7 +90,8 @@ pub trait AppStores: Send + Sync {
     ) -> anyhow::Result<Vec<RemoteVersion>>;
 
     /// Downloads `version` into `dir` and returns the file: an .apk, or for
-    /// split APKs an .apks/.xapk bundle.
+    /// split APKs an .apks/.xapk bundle. With a version code only that build
+    /// will do; `abi` says which architecture it is for, if known.
     async fn download(
         &self,
         store: Store,
@@ -92,21 +101,26 @@ pub trait AppStores: Send + Sync {
         play: Option<&PlayAccount>,
         dir: &Path,
     ) -> anyhow::Result<PathBuf>;
+
+    /// The icon `store` shows for `package`; `None` if it doesn't have the
+    /// app. Needs no account.
+    async fn icon(&self, store: Store, package: &str) -> anyhow::Result<Option<Vec<u8>>>;
 }
 
 /// The real stores.
 pub struct HttpStores {
     http: reqwest::Client,
+    /// For looking up icons: the answers are large unless compressed.
+    pages: reqwest::Client,
     play: play::PlayClients,
 }
 
 impl HttpStores {
     pub fn new() -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(20))
-            .build()?;
+        let client = || reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(20));
         Ok(Self {
-            http,
+            http: client().no_gzip().build()?,
+            pages: client().build()?,
             play: Default::default(),
         })
     }
@@ -151,6 +165,13 @@ impl AppStores for HttpStores {
                 self.play.download(&self.http, account, package, version, dir).await
             }
             Store::Apkpure => apkpure::download(&self.http, package, version, abi, dir).await,
+        }
+    }
+
+    async fn icon(&self, store: Store, package: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match store {
+            Store::Play => icon::play(&self.pages, package).await,
+            Store::Apkpure => icon::apkpure(&self.pages, package).await,
         }
     }
 }

@@ -45,8 +45,8 @@ pub struct RepoSettings {
 impl Default for RepoSettings {
     fn default() -> Self {
         Self {
-            name: "SuperMorph".into(),
-            description: "Apps patched with Morphe on a self-hosted SuperMorph server.".into(),
+            name: "SuperMorphe".into(),
+            description: "Apps patched with Morphe on a self-hosted SuperMorphe server.".into(),
         }
     }
 }

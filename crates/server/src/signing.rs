@@ -15,7 +15,7 @@ use crate::{
     morphe::Signing,
 };
 
-const ALIAS: &str = "SuperMorph";
+const ALIAS: &str = "SuperMorphe";
 
 /// What a key signs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]

@@ -14,6 +14,10 @@ use ts_rs::TS;
 use crate::{
     AppState,
     apps::{self, App},
+    builds::{
+        package::{self, PackageChange},
+        plan::Wanted,
+    },
     error::{ApiError, ApiResult},
     metadata::{PatchInfo, VersionSummary, package_summaries},
     option_files::{self, OptionFileView},
@@ -38,6 +42,15 @@ pub struct ProfileSelection {
     pub versions: Vec<VersionSummary>,
     pub sources: Vec<SourceSelection>,
     pub files: Vec<OptionFileView>,
+    /// Set when the next build is likely to install as a different app.
+    pub package_change: Option<PackageChange>,
+}
+
+impl ProfileSelection {
+    /// The builds of `version` the selected patches accept.
+    pub fn wanted(&self, version: Option<&str>) -> Wanted {
+        Wanted::of(&self.sources, &self.app.package_name, &self.profile, version)
+    }
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -156,7 +169,7 @@ pub async fn get(state: &AppState, profile_id: i64) -> Result<ProfileSelection> 
     let file_ids: HashSet<i64> = ctx.files.iter().map(|f| f.id).collect();
 
     let mut sources = Vec::new();
-    let (mut recommended_version, mut versions) = (None, Vec::new());
+    let mut made_for_app = Vec::new();
     for &source_id in &ctx.profile.source_ids {
         let Some(bundle) = ctx.bundles.get(&source_id) else {
             let (source_name, enabled): (String, bool) =
@@ -176,18 +189,11 @@ pub async fn get(state: &AppState, profile_id: i64) -> Result<ProfileSelection> 
             });
             continue;
         };
-        if !bundle.enabled {
+        if !bundle.enabled || !bundle.serves(&ctx.app.package_name) {
             continue;
         }
         let patches = ctx.applicable(bundle);
-        if recommended_version.is_none()
-            && let Some(summary) = package_summaries(&patches)
-                .into_iter()
-                .find(|s| s.package_name == ctx.app.package_name)
-        {
-            recommended_version = summary.recommended_version;
-            versions = summary.versions;
-        }
+        made_for_app.extend(patches.iter().filter(|p| p.names(&ctx.app.package_name)).cloned());
         let (saved, stored) = load_saved(&state.db, profile_id, source_id).await?;
         let mut resolved = resolve(patches, &saved, &stored);
         flag_missing_files(&mut resolved, &file_ids);
@@ -200,6 +206,12 @@ pub async fn get(state: &AppState, profile_id: i64) -> Result<ProfileSelection> 
         });
     }
 
+    // Across all sources, so the version suits as many patches as possible.
+    let (recommended_version, versions) = package_summaries(&made_for_app)
+        .into_iter()
+        .find(|s| s.package_name == ctx.app.package_name)
+        .map_or((None, vec![]), |s| (s.recommended_version, s.versions));
+
     let target_version = match ctx.profile.version_mode {
         VersionMode::Pinned => ctx.profile.pinned_version.clone(),
         VersionMode::Recommended => {
@@ -209,10 +221,11 @@ pub async fn get(state: &AppState, profile_id: i64) -> Result<ProfileSelection> 
                 &versions,
                 ctx.profile.allow_experimental,
                 &available,
+                |v| Wanted::of(&sources, &ctx.app.package_name, &ctx.profile, Some(v)),
             )
         }
     };
-    Ok(ProfileSelection {
+    let mut selection = ProfileSelection {
         app: ctx.app,
         profile: ctx.profile,
         target_version,
@@ -220,7 +233,10 @@ pub async fn get(state: &AppState, profile_id: i64) -> Result<ProfileSelection> 
         versions,
         sources,
         files: ctx.files,
-    })
+        package_change: None,
+    };
+    selection.package_change = package::next_change(&state.db, &selection).await?;
+    Ok(selection)
 }
 
 /// Options pointing at a deleted upload fall back to the default.

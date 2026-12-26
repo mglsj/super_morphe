@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import BuildList from '#lib/components/builds/build-list.svelte';
@@ -9,7 +10,7 @@
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import { isActive } from '#lib/builds.js';
-	import { plural, timeAgo } from '#lib/format.js';
+	import { plural } from '#lib/format.js';
 	import type { BuildView } from '#lib/api/gen/BuildView.js';
 	import { _RECENT } from './+page.js';
 	import KeyRound from '@lucide/svelte/icons/key-round';
@@ -21,21 +22,21 @@
 	const failed = $derived(builds.filter(b => b.status === 'failed').length);
 	const active = $derived(builds.filter(b => isActive(b.status)).length);
 	const cards = $derived([
-		{ label: 'Apps', value: data.appCount, icon: Smartphone, detail: plural(data.profileCount, 'build profile') },
-		{ label: 'Recent builds', value: builds.length, icon: Hammer, detail: active ? `${active} queued or running` : builds.length === _RECENT ? `Latest ${_RECENT} only` : 'No active builds' },
-		{ label: 'Succeeded', value: succeeded, icon: CircleCheck, detail: succeeded + failed ? `${Math.round(100 * succeeded / (succeeded + failed))}% success rate` : 'No results yet' },
-		{ label: 'Failed', value: failed, icon: CircleX, detail: failed ? 'Check build logs' : builds.length ? 'No recent failures' : 'No builds yet' }
+		{ label: 'Apps', section: 'apps', value: data.appCount, icon: Smartphone, detail: plural(data.profileCount, 'build profile') },
+		{ label: 'Recent builds', section: 'builds', value: builds.length, icon: Hammer, detail: active ? `${active} queued or running` : builds.length === _RECENT ? `Latest ${_RECENT} only` : 'No active builds' },
+		{ label: 'Succeeded', section: 'downloads', value: succeeded, icon: CircleCheck, detail: succeeded + failed ? `${Math.round(100 * succeeded / (succeeded + failed))}% success rate` : 'No results yet' },
+		{ label: 'Failed', section: failed ? 'failed' : 'settings', value: failed, icon: CircleX, detail: failed ? 'Check build logs' : builds.length ? 'No recent failures' : 'No builds yet' }
 	]);
 </script>
 
 <div class="mx-auto grid max-w-screen-2xl min-w-0 grid-cols-1 gap-5 lg:gap-6">
 	<h1 class="sr-only">Dashboard</h1>
 	<section aria-label="Overview" class="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4 lg:gap-4">
-		{#each cards as card}
-			<Card.Root class="from-primary/5 to-card dark:from-primary/10 gap-1 bg-gradient-to-t p-4 shadow-xs lg:p-5">
+		{#each cards as card (card.label)}
+			<Card.Root data-section={card.section} class="gap-1 p-4 lg:p-5">
 				<div class="text-muted-foreground flex items-center justify-between gap-1 text-sm">
 					{card.label}
-					<card.icon class="hidden size-4 shrink-0 @sm/main:block" />
+					<span class="bg-section/12 text-section hidden size-8 shrink-0 place-items-center rounded-lg @sm/main:grid"><card.icon class="size-4" /></span>
 				</div>
 				<div class="text-2xl font-semibold tracking-tight tabular-nums lg:text-3xl">{card.value}</div>
 				<div class="text-muted-foreground mt-2 text-xs">{card.detail}</div>
@@ -46,10 +47,23 @@
 	{#if data.appCount === 0}
 		<Card.Root>
 			<Card.Content class="flex flex-wrap items-center justify-between gap-3">
-				<p class="text-sm">Add an app, upload its APK and build it to get started.</p>
+				<p class="text-sm">Add an app, pick its patches and build it to get started.</p>
 				<Button href="/apps">Add an app</Button>
 			</Card.Content>
 		</Card.Root>
+	{/if}
+
+	{#if data.keystore.apk && data.keystore.apk.backed_up_at === null}
+		<Alert.Root class="border-warning/40 bg-warning/10">
+			<KeyRound class="text-warning" />
+			<Alert.Title>Back up your signing key</Alert.Title>
+			<Alert.Description>
+				<p>
+					If this server's data is lost without a copy, phones can't update the apps you installed.
+					<a class="underline" href="/settings#keys">Back it up</a>
+				</p>
+			</Alert.Description>
+		</Alert.Root>
 	{/if}
 
 	<BuildActivity {builds} limit={_RECENT} />
@@ -61,30 +75,4 @@
 		</div>
 		<BuildList bind:builds visibleRows={8} filter={{ limit: _RECENT }} />
 	</section>
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title class="flex items-center gap-2"><KeyRound class="size-4" /> Signing key</Card.Title>
-			<Card.Description>
-				Every patched APK is signed with this key. Android only installs updates signed with the same key, so
-				keep a copy of it.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content class="text-sm">
-			{#if data.keystore.apk}
-				<div class="text-muted-foreground">
-					Alias {data.keystore.apk.alias}, created {timeAgo(data.keystore.apk.created_at)}
-				</div>
-				<div class="mt-1 font-mono text-xs break-all">SHA-256 {data.keystore.apk.certificate_sha256}</div>
-				{#if data.keystore.apk.backed_up_at === null}
-					<p class="text-destructive mt-3">
-						Not backed up yet. If this server's data is lost, phones can't update the apps.
-						<a class="underline" href="/settings#keys">Download it or make a backup</a>.
-					</p>
-				{/if}
-			{:else}
-				<p class="text-muted-foreground">Created by the first build.</p>
-			{/if}
-		</Card.Content>
-	</Card.Root>
 </div>

@@ -1,4 +1,4 @@
-# SuperMorph web UI
+# SuperMorphe web UI
 
 SvelteKit (Svelte 5) with shadcn-svelte, built as a static site that the Rust server serves.
 

@@ -26,12 +26,12 @@
 	afterNavigate(() => sidebar.setOpenMobile(false));
 
 	const nav = [
-		{ href: '/', label: 'Dashboard', icon: LayoutDashboard },
-		{ href: '/apps', label: 'Apps', icon: Smartphone },
-		{ href: '/sources', label: 'Patch sources', icon: Package },
-		{ href: '/builds', label: 'Builds', icon: Hammer },
-		{ href: '/settings', label: 'Settings', icon: Settings },
-		{ href: '/downloads', label: 'Public downloads', icon: Download }
+		{ href: '/', section: 'home', label: 'Dashboard', icon: LayoutDashboard },
+		{ href: '/apps', section: 'apps', label: 'Apps', icon: Smartphone },
+		{ href: '/sources', section: 'sources', label: 'Patch sources', icon: Package },
+		{ href: '/builds', section: 'builds', label: 'Builds', icon: Hammer },
+		{ href: '/settings', section: 'settings', label: 'Settings', icon: Settings },
+		{ href: '/downloads', section: 'downloads', label: 'Public downloads', icon: Download }
 	];
 
 	const active = (href: string) =>
@@ -49,9 +49,9 @@
 
 <Sidebar.Root variant="inset" collapsible="icon">
 	<Sidebar.Header class="h-14 flex-row items-center gap-2">
-		<a href="/" aria-label="SuperMorph" class="flex items-center gap-2 text-lg font-semibold tracking-tight">
+		<a href="/" aria-label="SuperMorphe" class="flex items-center gap-2 text-lg font-semibold tracking-tight">
 			<span class="bg-primary text-primary-foreground grid size-8 place-items-center rounded-lg"><Layers class="size-5" /></span>
-			<span class="group-data-[collapsible=icon]:hidden">SuperMorph</span>
+			<span class="group-data-[collapsible=icon]:hidden">SuperMorphe</span>
 		</a>
 		<Button
 			variant="ghost"
@@ -71,11 +71,11 @@
 				<Sidebar.Menu class="flex-1">
 					{#each nav as item (item.href)}
 						{@const external = item.href === '/downloads'}
-						<Sidebar.MenuItem class={item.href === '/settings' ? 'mt-auto' : ''}>
+						<Sidebar.MenuItem data-section={item.section} class={item.href === '/settings' ? 'mt-auto' : ''}>
 							<Sidebar.MenuButton
 								isActive={active(item.href)}
 								tooltipContent={item.label}
-								class="h-11 gap-3 text-sidebar-foreground data-active:bg-sidebar-border/60 md:h-9"
+								class="h-11 gap-3 text-sidebar-foreground data-active:bg-section/12 data-active:font-medium [&>svg:first-child]:text-section md:h-9"
 							>
 								{#snippet child({ props })}
 									<a

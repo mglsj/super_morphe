@@ -34,7 +34,7 @@ pub async fn export(
     let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
     Ok(private(attachment(
         "application/zip",
-        &format!("supermorph-backup-{date}.zip"),
+        &format!("supermorphe-backup-{date}.zip"),
         Some(size),
         Body::from_stream(stream),
     )?))

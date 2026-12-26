@@ -16,6 +16,9 @@ pub struct Release {
     pub prerelease: bool,
     #[serde(default)]
     pub draft: bool,
+    /// ISO 8601.
+    #[serde(default)]
+    pub published_at: Option<String>,
     #[serde(default)]
     pub assets: Vec<Asset>,
 }
@@ -26,6 +29,20 @@ pub struct Asset {
     pub browser_download_url: String,
     #[serde(default)]
     pub size: u64,
+}
+
+/// What GitHub says about a repository.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RepoInfo {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default, rename = "stargazers_count")]
+    pub stars: i64,
+    #[serde(default)]
+    pub archived: bool,
+    /// ISO 8601.
+    #[serde(default)]
+    pub pushed_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +59,8 @@ impl Release {
 
 #[async_trait]
 pub trait ReleaseClient: Send + Sync {
+    /// The repository, or `None` when GitHub has none by that name (any more).
+    async fn repo(&self, repo: &str) -> anyhow::Result<Option<RepoInfo>>;
     /// Releases, newest first.
     async fn releases(&self, repo: &str) -> anyhow::Result<Vec<Release>>;
     async fn release_by_tag(&self, repo: &str, tag: &str) -> anyhow::Result<Release>;
@@ -123,7 +142,8 @@ pub struct GitHub {
 impl GitHub {
     pub fn new(token: Option<String>) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("supermorph/", env!("CARGO_PKG_VERSION")))
+            .no_gzip()
+            .user_agent(concat!("supermorphe/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(15))
             .build()?;
         Ok(Self { http, token })
@@ -142,12 +162,22 @@ impl GitHub {
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> anyhow::Result<T> {
+        self.find_json(path)
+            .await?
+            .with_context(|| format!("GitHub returned 404 Not Found for {path}"))
+    }
+
+    /// Like [`get_json`](Self::get_json), with `None` for a 404.
+    async fn find_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
         let res = self
             .api(path)
             .send()
             .await
             .with_context(|| format!("GitHub request {path}"))?;
         let status = res.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         if !status.is_success() {
             let remaining = res
                 .headers()
@@ -159,12 +189,16 @@ impl GitHub {
             }
             bail!("GitHub returned {status} for {path}");
         }
-        Ok(res.json().await?)
+        Ok(Some(res.json().await?))
     }
 }
 
 #[async_trait]
 impl ReleaseClient for GitHub {
+    async fn repo(&self, repo: &str) -> anyhow::Result<Option<RepoInfo>> {
+        self.find_json(&format!("/repos/{repo}")).await
+    }
+
     async fn releases(&self, repo: &str) -> anyhow::Result<Vec<Release>> {
         self.get_json(&format!("/repos/{repo}/releases?per_page=30")).await
     }
@@ -218,6 +252,7 @@ mod tests {
             tag_name: tag.into(),
             prerelease: pre,
             draft,
+            published_at: None,
             assets: assets
                 .iter()
                 .map(|n| Asset {

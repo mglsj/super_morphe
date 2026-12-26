@@ -64,7 +64,7 @@ fn dummy_hash() -> &'static str {
     static HASH: OnceLock<String> = OnceLock::new();
     HASH.get_or_init(|| {
         Argon2::default()
-            .hash_password(b"supermorph-dummy-password")
+            .hash_password(b"supermorphe-dummy-password")
             .expect("hashing dummy password")
             .to_string()
     })

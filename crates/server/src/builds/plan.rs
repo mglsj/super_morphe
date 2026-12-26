@@ -10,10 +10,12 @@ use ts_rs::TS;
 
 use crate::{
     metadata::{OptionKind, PatchInfo},
+    profiles::{Abi, ProfileView},
     selection::{
-        ProfileSelection,
+        SourceSelection,
         rules::{PatchState, marker_id, referenced_files},
     },
+    stores::same_code,
 };
 
 /// Patches of one source, as the selection resolved them.
@@ -81,29 +83,42 @@ enum Fit {
     WrongBuild(BTreeMap<String, i64>),
 }
 
+/// Like Morphe's own check: the patch applies if *any* of its targets
+/// takes the APK, and a target takes any of its codes whatever the ABI.
 fn fit(p: &PatchInfo, package: &str, version: &str, version_code: Option<i64>) -> Fit {
-    let Some(c) = p
+    let mut named = p
         .compatible_packages
         .iter()
         .flatten()
-        .find(|c| c.package_name.as_deref() == Some(package))
-    else {
+        .filter(|c| c.package_name.as_deref().is_none_or(|n| n == package))
+        .peekable();
+    if named.peek().is_none() {
         return Fit::Yes;
-    };
-    let Some(targets) = &c.targets else { return Fit::Yes };
-    // A target without a version means every version.
-    match targets
-        .iter()
-        .find(|t| t.version.as_deref().is_none_or(|v| v == version))
-    {
-        None => Fit::No,
-        Some(t) => match (&t.version_codes, version_code) {
-            (Some(codes), Some(code)) if !codes.is_empty() && !codes.values().any(|c| *c == code) => {
-                Fit::WrongBuild(codes.clone())
+    }
+    let mut experimental = false;
+    let mut other_codes = BTreeMap::new();
+    for c in named {
+        let Some(targets) = &c.targets else { return Fit::Yes };
+        // A target without a version means every version.
+        for t in targets
+            .iter()
+            .filter(|t| t.version.as_deref().is_none_or(|v| v == version))
+        {
+            match (&t.version_codes, version_code) {
+                (Some(codes), Some(code)) if !codes.is_empty() && !codes.values().any(|c| same_code(*c, code)) => {
+                    other_codes.extend(codes.clone());
+                }
+                _ if t.is_experimental => experimental = true,
+                _ => return Fit::Yes,
             }
-            _ if t.is_experimental => Fit::Experimental,
-            _ => Fit::Yes,
-        },
+        }
+    }
+    if experimental {
+        Fit::Experimental
+    } else if !other_codes.is_empty() {
+        Fit::WrongBuild(other_codes)
+    } else {
+        Fit::No
     }
 }
 
@@ -162,46 +177,148 @@ pub fn plan(
     out
 }
 
-/// Match the bundle's ABI keys to the architectures enabled on the profile.
-/// Queue 32-bit first so the 64-bit build gets the higher update code.
-pub fn variants(sel: &ProfileSelection, version: &str) -> Vec<(&'static str, i64)> {
-    use crate::profiles::Abi;
-    let mut out = Vec::new();
-    for abi in [Abi::ArmeabiV7a, Abi::Arm64V8a] {
-        if !sel.profile.abis.contains(&abi) {
-            continue;
+/// Which builds of one version (by version code) the selected patches made
+/// for the app accept. Empty when none of them pins a code.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    /// Per architecture, the codes pinned for it: those most patches accept first.
+    by_abi: BTreeMap<Abi, Vec<i64>>,
+    /// The architecture a single build is made for.
+    main: Option<Abi>,
+    /// At least half of the patches need one of these builds, so another
+    /// build of the version isn't worth patching.
+    pub strict: bool,
+    /// The bundles pin different ARM builds, so each gets its own APK.
+    split: bool,
+    abis: Vec<Abi>,
+}
+
+impl Wanted {
+    pub fn of(sources: &[SourceSelection], package: &str, profile: &ProfileView, version: Option<&str>) -> Self {
+        let Some(version) = version else { return Self::default() };
+        let (mut pinned, mut any) = (0, 0);
+        let mut score: BTreeMap<i64, usize> = BTreeMap::new();
+        let mut codes: BTreeMap<Abi, BTreeSet<i64>> = BTreeMap::new();
+        for p in sources.iter().flat_map(|s| &s.resolved.patches).filter(|p| p.selected) {
+            let targets: Vec<_> = p
+                .info
+                .compatible_packages
+                .iter()
+                .flatten()
+                .filter(|c| c.package_name.as_deref() == Some(package))
+                .flat_map(|c| c.targets.iter().flatten())
+                .filter(|t| t.version.as_deref().is_none_or(|v| v == version))
+                .filter(|t| profile.allow_experimental || !t.is_experimental)
+                .collect();
+            if targets.is_empty() {
+                continue;
+            }
+            if targets
+                .iter()
+                .any(|t| t.version_codes.as_ref().is_none_or(BTreeMap::is_empty))
+            {
+                any += 1;
+                continue;
+            }
+            pinned += 1;
+            let mut accepts = BTreeSet::new();
+            for (key, &code) in targets.iter().flat_map(|t| t.version_codes.iter().flatten()) {
+                accepts.insert(code);
+                if let Some(abi) = Abi::from_key(key) {
+                    codes.entry(abi).or_default().insert(code);
+                }
+            }
+            for code in accepts {
+                *score.entry(code).or_default() += 1;
+            }
         }
-        let key = abi.as_str().to_ascii_uppercase().replace('-', "_");
-        let codes: BTreeSet<_> = pins(sel, version)
-            .filter(|m| matches!((m.get("ARM64_V8A"),m.get("ARMEABI_V7A")), (Some(a),Some(b)) if a!=b))
-            .filter_map(|m| m.get(&key).copied())
+        let by_abi: BTreeMap<Abi, Vec<i64>> = codes
+            .into_iter()
+            .map(|(abi, codes)| {
+                let mut codes: Vec<i64> = codes.into_iter().collect();
+                // Most patches first; the newer build on a tie.
+                codes.sort_by_key(|c| std::cmp::Reverse((score[c], *c)));
+                (abi, codes)
+            })
             .collect();
-        if let Some(&code) = codes.first()
-            && codes.len() == 1
-        {
-            out.push((abi.as_str(), code));
+        // Phones first (`Abi::ALL` is in that order). A bundle that pins only
+        // architectures the profile turned off still names the right build.
+        let main = Abi::ALL
+            .into_iter()
+            .filter(|a| by_abi.contains_key(a))
+            .min_by_key(|a| !profile.abis.contains(a));
+        let first = |abi| by_abi.get(&abi).and_then(|c| c.first());
+        Self {
+            main,
+            strict: pinned > 0 && pinned >= any && !profile.allow_force,
+            split: pinned > 0
+                && pinned >= any
+                && matches!((first(Abi::Arm64V8a), first(Abi::ArmeabiV7a)), (Some(a), Some(b)) if a != b),
+            by_abi,
+            abis: profile.abis.clone(),
         }
     }
-    out
+
+    /// Codes a single build can use, best first.
+    pub fn codes(&self) -> &[i64] {
+        self.main.map_or(&[], |abi| &self.by_abi[&abi])
+    }
+
+    /// The architecture [`codes`](Self::codes) are pinned for.
+    pub fn abi(&self) -> Option<&'static str> {
+        self.main.map(Abi::as_str)
+    }
+
+    /// Every pinned code, whatever the architecture.
+    pub fn accepts(&self, code: i64) -> bool {
+        self.by_abi.values().flatten().any(|c| same_code(*c, code))
+    }
+
+    /// One build per ARM architecture the profile keeps, when the bundles
+    /// pin different ones. 32-bit first, so the 64-bit build gets the higher
+    /// update code.
+    pub fn variants(&self) -> Vec<(&'static str, i64)> {
+        if !self.split {
+            return vec![];
+        }
+        [Abi::ArmeabiV7a, Abi::Arm64V8a]
+            .into_iter()
+            .filter(|abi| self.abis.contains(abi))
+            .map(|abi| (abi.as_str(), self.by_abi[&abi][0]))
+            .collect()
+    }
+
+    /// `version code 707827137 (arm64-v8a) or 707827136 (armeabi-v7a)`.
+    pub fn describe(&self) -> String {
+        describe_codes(
+            self.by_abi
+                .iter()
+                .filter(|(abi, _)| self.abis.contains(abi) || self.main == Some(**abi))
+                .map(|(abi, codes)| (abi.as_str().to_owned(), codes[0])),
+        )
+    }
 }
 
-/// Version codes the selected patches pin for `version` of the app, so a
-/// build picks that build of the version when several are stored.
-pub fn wanted_codes(sel: &ProfileSelection, version: Option<&str>) -> BTreeSet<i64> {
-    let Some(version) = version else { return BTreeSet::new() };
-    pins(sel, version).flat_map(|m| m.values().copied()).collect()
-}
-
-fn pins<'a>(sel: &'a ProfileSelection, version: &'a str) -> impl Iterator<Item = &'a BTreeMap<String, i64>> {
-    sel.sources
+/// `version codes 7 (arm64-v8a) or 6 (armeabi-v7a)`; architectures that
+/// share a code are listed together.
+pub fn describe_codes(codes: impl IntoIterator<Item = (String, i64)>) -> String {
+    let mut grouped: Vec<(i64, Vec<String>)> = Vec::new();
+    for (abi, code) in codes {
+        let abi = abi
+            .to_ascii_lowercase()
+            .replace("armeabi_v7a", "armeabi-v7a")
+            .replace("arm64_v8a", "arm64-v8a");
+        match grouped.iter_mut().find(|(c, _)| *c == code) {
+            Some((_, abis)) => abis.push(abi),
+            None => grouped.push((code, vec![abi])),
+        }
+    }
+    let list: Vec<String> = grouped
         .iter()
-        .flat_map(|s| &s.resolved.patches)
-        .filter(|p| p.selected)
-        .flat_map(|p| p.info.compatible_packages.iter().flatten())
-        .filter(|c| c.package_name.as_deref() == Some(sel.app.package_name.as_str()))
-        .flat_map(|c| c.targets.iter().flatten())
-        .filter(move |t| t.version.as_deref().is_none_or(|v| v == version))
-        .filter_map(|t| t.version_codes.as_ref())
+        .map(|(code, abis)| format!("{code} ({})", abis.join(", ")))
+        .collect();
+    let plural = if list.len() > 1 { "s" } else { "" };
+    format!("version code{plural} {}", list.join(" or "))
 }
 
 /// morphe-desktop's options file: one entry covering all bundles of the
@@ -243,7 +360,7 @@ pub fn options_file(
             .collect();
         patches.insert(p.name.clone(), json!({ "enabled": true, "options": options }));
     }
-    Ok(json!([{ "meta": { "source": "supermorph" }, "patches": patches }]))
+    Ok(json!([{ "meta": { "source": "supermorphe" }, "patches": patches }]))
 }
 
 /// Replaces file markers with the local paths of the downloaded files.
@@ -448,5 +565,115 @@ mod tests {
         );
         assert_eq!(root["Off"], json!({"enabled": false, "options": {"x": null}}));
         assert_eq!(file.as_array().unwrap().len(), 1);
+    }
+
+    /// A selected patch for version 1.0 with these targets' version codes.
+    fn pinned(name: &str, targets: Value) -> PatchState {
+        let mut p = patch(name, true, Some(&["1.0"]), json!([]), json!({}));
+        let targets: Vec<Value> = targets
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|codes| {
+                json!({"version": "1.0", "versionCodes": codes, "isExperimental": false, "minSdk": null,
+                    "description": null})
+            })
+            .collect();
+        p.info.compatible_packages.as_mut().unwrap()[0].targets = serde_json::from_value(json!(targets)).unwrap();
+        p
+    }
+
+    fn wanted(patches: Vec<PatchState>, abis: &[Abi]) -> Wanted {
+        let sources = [SourceSelection {
+            source_id: 1,
+            source_name: "S".into(),
+            bundle_version: None,
+            bundle_sha256: None,
+            resolved: crate::selection::rules::Resolved {
+                patches,
+                ..Default::default()
+            },
+        }];
+        let profile = ProfileView {
+            id: 1,
+            app_id: 1,
+            name: "P".into(),
+            enabled: true,
+            version_mode: crate::profiles::VersionMode::Recommended,
+            pinned_version: None,
+            allow_experimental: false,
+            allow_force: false,
+            abis: abis.to_vec(),
+            source_ids: vec![1],
+            publish: false,
+        };
+        Wanted::of(&sources, "a.b", &profile, Some("1.0"))
+    }
+
+    #[test]
+    fn a_patch_accepts_the_codes_of_any_of_its_targets() {
+        let p = pinned("P", json!([{"ARM64_V8A": 5}, {"ARM64_V8A": 7}]));
+        assert_eq!(fit(&p.info, "a.b", "1.0", Some(7)), Fit::Yes);
+        assert_eq!(fit(&p.info, "a.b", "1.0", Some(5)), Fit::Yes);
+        assert!(matches!(fit(&p.info, "a.b", "1.0", Some(6)), Fit::WrongBuild(_)));
+        // Only the low half counts: the high one is Android's major version.
+        assert_eq!(fit(&p.info, "a.b", "1.0", Some((3 << 32) + 7)), Fit::Yes);
+    }
+
+    #[test]
+    fn different_arm_pins_make_a_build_each() {
+        let pins = json!([{"ARM64_V8A": 12, "ARMEABI_V7A": 11, "X86": 13}]);
+        let w = wanted(vec![pinned("P", pins.clone())], &Abi::ALL);
+        assert_eq!(w.variants(), [("armeabi-v7a", 11), ("arm64-v8a", 12)]);
+        assert_eq!(w.codes(), [12]);
+        assert!(w.strict && w.accepts(13) && !w.accepts(14));
+        let w = wanted(vec![pinned("P", pins)], &[Abi::Arm64V8a]);
+        assert_eq!(w.variants(), [("arm64-v8a", 12)]);
+        assert_eq!(w.describe(), "version code 12 (arm64-v8a)");
+    }
+
+    #[test]
+    fn one_code_for_all_architectures_makes_one_build() {
+        let w = wanted(
+            vec![pinned("P", json!([{"ARM64_V8A": 7, "ARMEABI_V7A": 7}]))],
+            &Abi::ALL,
+        );
+        assert!(w.variants().is_empty());
+        assert_eq!(w.codes(), [7]);
+        assert_eq!(w.describe(), "version code 7 (arm64-v8a, armeabi-v7a)");
+        // Pinned only for an architecture the profile turned off: still that build.
+        let w = wanted(vec![pinned("P", json!([{"X86": 9}]))], &[Abi::Arm64V8a]);
+        assert_eq!((w.codes(), w.abi()), (&[9][..], Some("x86")));
+    }
+
+    #[test]
+    fn sources_that_disagree_give_the_build_most_patches_accept() {
+        let w = wanted(
+            vec![
+                pinned("A", json!([{"ARM64_V8A": 5}])),
+                pinned("B", json!([{"ARM64_V8A": 4}])),
+                pinned("C", json!([{"ARM64_V8A": 4}])),
+            ],
+            &Abi::ALL,
+        );
+        assert_eq!(w.codes(), [4, 5]);
+    }
+
+    #[test]
+    fn a_few_pinned_patches_only_prefer_their_build() {
+        let free = |n| patch(n, true, Some(&["1.0"]), json!([]), json!({}));
+        let w = wanted(
+            vec![pinned("A", json!([{"ARM64_V8A": 5}])), free("B"), free("C")],
+            &Abi::ALL,
+        );
+        assert!(!w.strict);
+        assert_eq!(w.codes(), [5]);
+        assert_eq!(
+            wanted(vec![free("B")], &Abi::ALL),
+            Wanted {
+                abis: Abi::ALL.to_vec(),
+                ..Default::default()
+            }
+        );
     }
 }

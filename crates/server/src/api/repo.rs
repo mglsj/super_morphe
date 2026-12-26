@@ -82,7 +82,7 @@ pub async fn obtainium(State(state): State<AppState>, headers: HeaderMap) -> Api
     Ok((
         [(
             header::CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment; filename=\"supermorph-obtainium.json\""),
+            HeaderValue::from_static("attachment; filename=\"supermorphe-obtainium.json\""),
         )],
         Json(index.obtainium()),
     )

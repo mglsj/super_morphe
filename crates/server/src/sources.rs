@@ -4,7 +4,11 @@
 //! release and, the first time, pins and downloads it. Moving to a newer
 //! release is a separate, explicit step (`apply_update`).
 
-use std::{cmp::Ordering, sync::Arc};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use anyhow::Context;
 use serde::Serialize;
@@ -14,7 +18,7 @@ use ts_rs::TS;
 use crate::{
     AppState,
     error::{ApiError, ApiResult},
-    github::{Release, RepoRef, pick_release},
+    github::{Release, RepoInfo, RepoRef, pick_release},
     metadata::{BundleManifest, BundleMetadata, PackageSummary, PatchInfo, compare_versions, package_summaries},
 };
 
@@ -35,6 +39,47 @@ struct SourceRow {
     latest_tag: Option<String>,
     last_checked_at: Option<i64>,
     last_error: Option<String>,
+    description: Option<String>,
+    stars: Option<i64>,
+    archived: bool,
+    missing: bool,
+    pushed_at: Option<i64>,
+    released_at: Option<i64>,
+    include_new_apps: bool,
+}
+
+/// Days without an update after which a source may be abandoned.
+const INACTIVE_DAYS: i64 = 30;
+
+/// Why a source may no longer be maintained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum SourceWarning {
+    /// GitHub has no such repository: deleted or made private.
+    Deleted,
+    /// Read-only on GitHub.
+    Archived,
+    /// No push and no release for more than 30 days.
+    Inactive,
+}
+
+impl SourceRow {
+    fn last_activity(&self) -> Option<i64> {
+        self.pushed_at.max(self.released_at)
+    }
+
+    fn warning(&self, now: i64) -> Option<SourceWarning> {
+        if self.missing {
+            Some(SourceWarning::Deleted)
+        } else if self.archived {
+            Some(SourceWarning::Archived)
+        } else if self.last_activity().is_some_and(|t| now - t > INACTIVE_DAYS * 86400) {
+            Some(SourceWarning::Inactive)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -62,6 +107,16 @@ pub struct SourceView {
     pub update_available: bool,
     pub last_checked_at: Option<i64>,
     pub last_error: Option<String>,
+    /// The repository's description on GitHub.
+    pub description: Option<String>,
+    pub stars: Option<i64>,
+    /// The newest push or release.
+    pub last_activity_at: Option<i64>,
+    /// Set when the source may be abandoned.
+    pub warning: Option<SourceWarning>,
+    /// Apps the bundle has patches for, and how many of them are used.
+    pub app_count: usize,
+    pub used_app_count: usize,
     /// The bundle for `pinned_tag`, once downloaded.
     pub bundle: Option<BundleSummary>,
 }
@@ -92,7 +147,8 @@ macro_rules! select_sources {
     ($rest:literal) => {
         concat!(
             "SELECT id, name, repo, official, prerelease, enabled, pinned_signer, pinned_tag, latest_tag, ",
-            "last_checked_at, last_error FROM patch_source ",
+            "last_checked_at, last_error, description, stars, archived, missing, pushed_at, released_at, ",
+            "include_new_apps FROM patch_source ",
             $rest
         )
     };
@@ -120,27 +176,88 @@ fn parse_metadata(row: &BundleRow) -> Result<BundleMetadata> {
     Ok(serde_json::from_str(&row.metadata).context("stored bundle metadata is unreadable")?)
 }
 
+/// The admin's choice of a source's apps.
+#[derive(Debug, Clone, Default)]
+pub struct AppChoice {
+    chosen: HashMap<String, bool>,
+    include_new: bool,
+}
+
+impl AppChoice {
+    pub fn uses(&self, package: &str) -> bool {
+        self.chosen.get(package).copied().unwrap_or(self.include_new)
+    }
+}
+
+/// Every source's choice, by source id.
+async fn app_choices(db: &SqlitePool) -> Result<HashMap<i64, AppChoice>> {
+    let mut out: HashMap<i64, AppChoice> =
+        sqlx::query_as::<_, (i64, bool)>("SELECT id, include_new_apps FROM patch_source")
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .map(|(id, include_new)| {
+                (
+                    id,
+                    AppChoice {
+                        include_new,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as("SELECT source_id, package_name, used FROM source_app")
+        .fetch_all(db)
+        .await?;
+    for (id, package, used) in rows {
+        if let Some(c) = out.get_mut(&id) {
+            c.chosen.insert(package, used);
+        }
+    }
+    Ok(out)
+}
+
+/// Packages the patches name.
+fn packages(patches: &[PatchInfo]) -> HashSet<&str> {
+    patches
+        .iter()
+        .flat_map(|p| p.compatible_packages.iter().flatten())
+        .filter_map(|c| c.package_name.as_deref())
+        .collect()
+}
+
 async fn view(db: &SqlitePool, s: SourceRow) -> Result<SourceView> {
     let bundle = match &s.pinned_tag {
         Some(tag) => load_bundle(db, s.id, tag).await?,
         None => None,
     };
+    let (mut app_count, mut used_app_count) = (0, 0);
     let bundle = match bundle {
-        Some(b) => Some(BundleSummary {
-            patch_count: parse_metadata(&b)?.patches.len(),
-            tag: b.tag,
-            version: b.version,
-            signer: b.signer,
-            size: b.size,
-            fetched_at: b.fetched_at,
-        }),
+        Some(b) => {
+            let meta = parse_metadata(&b)?;
+            let choice = app_choices(db).await?.remove(&s.id).unwrap_or_default();
+            let apps = packages(&meta.patches);
+            app_count = apps.len();
+            used_app_count = apps.iter().filter(|p| choice.uses(p)).count();
+            Some(BundleSummary {
+                patch_count: meta.patches.len(),
+                tag: b.tag,
+                version: b.version,
+                signer: b.signer,
+                size: b.size,
+                fetched_at: b.fetched_at,
+            })
+        }
         None => None,
     };
+    let now: i64 = sqlx::query_scalar("SELECT unixepoch()").fetch_one(db).await?;
     Ok(SourceView {
         update_available: match (&s.latest_tag, &s.pinned_tag) {
             (Some(latest), Some(pinned)) => compare_tags(latest, pinned) == Ordering::Greater,
             _ => false,
         },
+        last_activity_at: s.last_activity(),
+        warning: s.warning(now),
         id: s.id,
         name: s.name,
         repo: s.repo,
@@ -152,6 +269,10 @@ async fn view(db: &SqlitePool, s: SourceRow) -> Result<SourceView> {
         latest_tag: s.latest_tag,
         last_checked_at: s.last_checked_at,
         last_error: s.last_error,
+        description: s.description,
+        stars: s.stars,
+        app_count,
+        used_app_count,
         bundle,
     })
 }
@@ -343,8 +464,45 @@ fn upstream(e: anyhow::Error) -> ApiError {
     ApiError::Upstream(format!("{e:#}"))
 }
 
+/// Records what GitHub says about the repository. Fails only if it is gone:
+/// when GitHub can't be asked, what is known stays.
+async fn record_repo(state: &AppState, s: &SourceRow, found: anyhow::Result<Option<RepoInfo>>) -> Result<()> {
+    let info = match found {
+        Ok(info) => info,
+        Err(e) => {
+            tracing::warn!(error = ?e, repo = %s.repo, "could not read the repository's details");
+            return Ok(());
+        }
+    };
+    let Some(info) = info else {
+        sqlx::query("UPDATE patch_source SET missing = 1 WHERE id = ?")
+            .bind(s.id)
+            .execute(&state.db)
+            .await?;
+        return Err(ApiError::Upstream(format!(
+            "GitHub has no repository {}: it was deleted or made private, or the name is wrong",
+            s.repo
+        )));
+    };
+    sqlx::query(
+        "UPDATE patch_source SET missing = 0, description = ?, stars = ?, archived = ?, pushed_at = unixepoch(?)
+         WHERE id = ?",
+    )
+    .bind(info.description.filter(|d| !d.trim().is_empty()))
+    .bind(info.stars)
+    .bind(info.archived)
+    .bind(info.pushed_at)
+    .bind(s.id)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
 async fn sync_with_github(state: &AppState, s: &SourceRow) -> Result<()> {
-    let releases = state.services.github.releases(&s.repo).await.map_err(upstream)?;
+    let github = &state.services.github;
+    let (repo, releases) = tokio::join!(github.repo(&s.repo), github.releases(&s.repo));
+    record_repo(state, s, repo).await?;
+    let releases = releases.map_err(upstream)?;
     let (latest, _) = pick_release(&releases, s.prerelease, BUNDLE_SUFFIX).ok_or_else(|| {
         ApiError::Upstream(format!(
             "{} has no {}release with a {BUNDLE_SUFFIX} file",
@@ -352,8 +510,9 @@ async fn sync_with_github(state: &AppState, s: &SourceRow) -> Result<()> {
             if s.prerelease { "" } else { "stable " }
         ))
     })?;
-    sqlx::query("UPDATE patch_source SET latest_tag = ? WHERE id = ?")
+    sqlx::query("UPDATE patch_source SET latest_tag = ?, released_at = unixepoch(?) WHERE id = ?")
         .bind(&latest.tag_name)
+        .bind(&latest.published_at)
         .bind(s.id)
         .execute(&state.db)
         .await?;
@@ -495,7 +654,18 @@ pub struct PinnedBundle {
     pub sha256: String,
     /// Where the .mpp file is stored.
     pub file_key: String,
+    pub repo: String,
     pub meta: Arc<BundleMetadata>,
+    pub apps: AppChoice,
+}
+
+impl PinnedBundle {
+    /// Whether the source's patches may be used for the app: not when the
+    /// admin left the app out. Apps the bundle doesn't name can always use
+    /// its universal patches.
+    pub fn serves(&self, package: &str) -> bool {
+        self.apps.uses(package) || !self.meta.patches.iter().any(|p| p.names(package))
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -508,18 +678,20 @@ struct PinnedRow {
     version: String,
     sha256: String,
     file_key: String,
+    repo: String,
 }
 
 /// Every source that has its pinned bundle downloaded, official first.
 pub async fn pinned_bundles(state: &AppState) -> Result<Vec<PinnedBundle>> {
     let rows: Vec<PinnedRow> = sqlx::query_as(
         "SELECT s.id AS source_id, s.name AS source_name, s.enabled, b.id AS bundle_id, b.tag, b.version, b.sha256,
-                b.file_key FROM patch_source s
+                b.file_key, s.repo FROM patch_source s
          JOIN bundle b ON b.source_id = s.id AND b.tag = s.pinned_tag
          ORDER BY s.official DESC, s.name COLLATE NOCASE",
     )
     .fetch_all(&state.db)
     .await?;
+    let mut choices = app_choices(&state.db).await?;
     // Only pinned bundles are read, so drop entries for any others.
     state
         .bundle_cache
@@ -536,6 +708,7 @@ pub async fn pinned_bundles(state: &AppState) -> Result<Vec<PinnedBundle>> {
         version,
         sha256,
         file_key,
+        repo,
     } in rows
     {
         let cached = state.bundle_cache.lock().unwrap().get(&sha256).cloned();
@@ -561,7 +734,9 @@ pub async fn pinned_bundles(state: &AppState) -> Result<Vec<PinnedBundle>> {
             version,
             sha256,
             file_key,
+            repo,
             meta,
+            apps: choices.remove(&source_id).unwrap_or_default(),
         });
     }
     Ok(out)
@@ -579,6 +754,194 @@ pub async fn bundle_view(db: &SqlitePool, id: i64) -> Result<BundleView> {
         patches: meta.patches,
         source: view(db, s).await?,
     })
+}
+
+/// One app a source has patches for.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SourceApp {
+    pub package_name: String,
+    pub name: Option<String>,
+    pub icon_color: Option<String>,
+    pub patch_count: usize,
+    pub recommended_version: Option<String>,
+    /// Chosen by the admin (or by default).
+    pub used: bool,
+    /// Appeared in the bundle after the admin last chose.
+    pub is_new: bool,
+    /// The id of the app, if it has been added to SuperMorphe.
+    pub app_id: Option<i64>,
+}
+
+/// What a source is and offers, for the page shown after adding it.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SourceDetails {
+    pub source: SourceView,
+    pub manifest: Option<BundleManifest>,
+    /// Patches that work on any app.
+    pub universal_patch_count: usize,
+    /// Use apps that later releases add.
+    pub include_new_apps: bool,
+    pub apps: Vec<SourceApp>,
+}
+
+pub async fn details(db: &SqlitePool, id: i64) -> Result<SourceDetails> {
+    let s = load_source(db, id).await?;
+    let include_new_apps = s.include_new_apps;
+    let meta = match &s.pinned_tag {
+        Some(tag) => load_bundle(db, id, tag)
+            .await?
+            .as_ref()
+            .map(parse_metadata)
+            .transpose()?,
+        None => None,
+    };
+    let source = view(db, s).await?;
+    let Some(meta) = meta else {
+        return Ok(SourceDetails {
+            source,
+            manifest: None,
+            universal_patch_count: 0,
+            include_new_apps,
+            apps: vec![],
+        });
+    };
+    let choice = app_choices(db).await?.remove(&id).unwrap_or_default();
+    let added: HashMap<String, i64> = sqlx::query_as("SELECT package_name, id FROM app")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let apps = package_summaries(&meta.patches)
+        .into_iter()
+        .map(|p| SourceApp {
+            used: choice.uses(&p.package_name),
+            is_new: !choice.chosen.is_empty() && !choice.chosen.contains_key(&p.package_name),
+            app_id: added.get(&p.package_name).copied(),
+            package_name: p.package_name,
+            name: p.name,
+            icon_color: p.icon_color,
+            patch_count: p.patch_count,
+            recommended_version: p.recommended_version,
+        })
+        .collect();
+    Ok(SourceDetails {
+        source,
+        universal_patch_count: meta.patches.iter().filter(|p| p.is_universal()).count(),
+        manifest: meta.manifest,
+        include_new_apps,
+        apps,
+    })
+}
+
+#[derive(Debug, serde::Deserialize, TS)]
+#[ts(export)]
+pub struct SourceAppsUpdate {
+    /// Use apps that later releases add.
+    pub include_new_apps: bool,
+    /// Package names to use; the bundle's other apps are left out.
+    pub used: Vec<String>,
+}
+
+/// Chooses which of the source's apps to use. Choices for apps the current
+/// bundle doesn't have are kept, in case they come back.
+pub async fn choose_apps(state: &AppState, id: i64, u: SourceAppsUpdate) -> Result<SourceDetails> {
+    // The bundle must not change between reading its apps and saving.
+    let _guard = state.sources_lock.lock().await;
+    let s = load_source(&state.db, id).await?;
+    let row = match &s.pinned_tag {
+        Some(tag) => load_bundle(&state.db, id, tag).await?,
+        None => None,
+    };
+    let row = row.ok_or_else(|| ApiError::BadRequest("that patch source has no downloaded bundle yet".into()))?;
+    let meta = parse_metadata(&row)?;
+    let offered = packages(&meta.patches);
+    if let Some(unknown) = u.used.iter().find(|p| !offered.contains(p.as_str())) {
+        return Err(ApiError::BadRequest(format!(
+            "this source has no patches for {unknown}"
+        )));
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("UPDATE patch_source SET include_new_apps = ? WHERE id = ?")
+        .bind(u.include_new_apps)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for package in &offered {
+        sqlx::query(
+            "INSERT INTO source_app (source_id, package_name, used) VALUES (?, ?, ?)
+             ON CONFLICT (source_id, package_name) DO UPDATE SET used = excluded.used",
+        )
+        .bind(id)
+        .bind(package)
+        .bind(u.used.iter().any(|p| p == package))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    details(&state.db, id).await
+}
+
+/// A patch source as one app sees it.
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
+pub struct SourceForApp {
+    pub id: i64,
+    pub name: String,
+    pub repo: String,
+    pub official: bool,
+    /// Patches made for this app.
+    pub patch_count: usize,
+    /// Patches that work on any app.
+    pub universal_patch_count: usize,
+    pub warning: Option<SourceWarning>,
+    pub last_activity_at: Option<i64>,
+    /// `false` until the source's bundle is downloaded: it may still have patches.
+    pub downloaded: bool,
+    /// The app was left out in the source's own settings.
+    pub left_out: bool,
+}
+
+/// The enabled sources, the most useful to the app first: those with patches
+/// for it, then those with only universal ones, then the rest.
+pub async fn for_app(state: &AppState, app_id: i64) -> Result<Vec<SourceForApp>> {
+    let app = crate::apps::load(&state.db, app_id).await?;
+    let bundles: HashMap<i64, PinnedBundle> = pinned_bundles(state)
+        .await?
+        .into_iter()
+        .map(|b| (b.source_id, b))
+        .collect();
+    let now: i64 = sqlx::query_scalar("SELECT unixepoch()").fetch_one(&state.db).await?;
+    let rows: Vec<SourceRow> = sqlx::query_as(select_sources!(
+        "WHERE enabled = 1 ORDER BY official DESC, name COLLATE NOCASE"
+    ))
+    .fetch_all(&state.db)
+    .await?;
+    let mut out: Vec<SourceForApp> = rows
+        .into_iter()
+        .map(|s| {
+            let bundle = bundles.get(&s.id);
+            let patches = bundle.map_or(&[][..], |b| &b.meta.patches);
+            SourceForApp {
+                patch_count: patches.iter().filter(|p| p.names(&app.package_name)).count(),
+                universal_patch_count: patches.iter().filter(|p| p.is_universal()).count(),
+                warning: s.warning(now),
+                last_activity_at: s.last_activity(),
+                downloaded: bundle.is_some(),
+                left_out: bundle.is_some_and(|b| !b.serves(&app.package_name)),
+                id: s.id,
+                name: s.name,
+                repo: s.repo,
+                official: s.official,
+            }
+        })
+        .collect();
+    out.sort_by_key(|s| {
+        let usable = if s.left_out { 0 } else { s.patch_count };
+        std::cmp::Reverse((usable, s.universal_patch_count.min(1)))
+    });
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -626,5 +989,48 @@ mod tests {
     fn sanitizes_file_names() {
         assert_eq!(sanitize("patches-2.5.0.mpp"), "patches-2.5.0.mpp");
         assert_eq!(sanitize("../evil name.mpp"), ".._evil_name.mpp");
+    }
+
+    #[test]
+    fn warns_about_abandoned_sources() {
+        let row = |archived, missing, pushed_at, released_at| SourceRow {
+            id: 1,
+            name: "S".into(),
+            repo: "a/b".into(),
+            official: false,
+            prerelease: false,
+            enabled: true,
+            pinned_signer: None,
+            pinned_tag: None,
+            latest_tag: None,
+            last_checked_at: None,
+            last_error: None,
+            description: None,
+            stars: None,
+            archived,
+            missing,
+            pushed_at,
+            released_at,
+            include_new_apps: true,
+        };
+        let day = 86400;
+        let now = 1000 * day;
+        // Never asked: nothing to warn about yet.
+        assert_eq!(row(false, false, None, None).warning(now), None);
+        assert_eq!(row(false, false, Some(now - 30 * day), None).warning(now), None);
+        assert_eq!(
+            row(false, false, Some(now - 31 * day), None).warning(now),
+            Some(SourceWarning::Inactive)
+        );
+        // Either a push or a release counts as an update.
+        assert_eq!(row(false, false, Some(0), Some(now - day)).warning(now), None);
+        assert_eq!(
+            row(true, false, Some(now), None).warning(now),
+            Some(SourceWarning::Archived)
+        );
+        assert_eq!(
+            row(true, true, Some(now), None).warning(now),
+            Some(SourceWarning::Deleted)
+        );
     }
 }

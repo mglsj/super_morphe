@@ -1,9 +1,9 @@
 //! Dev tool: `cargo run --example summarise -- meta.json` prints package summaries.
 fn main() {
     let path = std::env::args().nth(1).expect("path to helper JSON");
-    let m: supermorph::metadata::BundleMetadata =
+    let m: supermorphe::metadata::BundleMetadata =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for s in supermorph::metadata::package_summaries(&m.patches) {
+    for s in supermorphe::metadata::package_summaries(&m.patches) {
         let top: Vec<_> = s
             .versions
             .iter()

@@ -18,10 +18,19 @@ try {
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	page.on('response', (r) => {
-		if (r.status() >= 400 && !(r.status() === 401 && r.url().endsWith('/api/auth/me'))) {
-			errors.push(r.status() + ' ' + new URL(r.url()).pathname);
+		// Avatars come from GitHub; only this server's answers count.
+		if (r.url().startsWith(baseURL) && r.status() >= 400 && !(r.status() === 401 && r.url().endsWith('/api/auth/me'))) {
+			const { pathname } = new URL(r.url());
+			// Made-up apps have no icon on Google Play: they keep their letter.
+			if (r.status() === 404 && pathname.startsWith('/api/icons/com.example.')) return;
+			errors.push(r.status() + ' ' + pathname);
 		}
 	});
+	const shot = async (name) => {
+		if (!process.env.UI_SCREENSHOTS) return;
+		await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
+		await page.screenshot({ path: process.env.UI_SCREENSHOTS + '/' + name + '-' + width + '.png' });
+	};
 	const button = (name) => page.getByRole('button', { name, exact: true });
 	const selector = '/apps/1/profiles/1';
 	await page.goto('/login');
@@ -36,9 +45,9 @@ try {
 		await page.waitForFunction(() => document.body.innerText.trim().length > 20);
 		await page.evaluate(() => document.fonts.ready);
 		if (path === '/apps') {
-			const card = page.locator('a[href="/apps/1"]').filter({ hasText: 'Last successful build' });
+			const card = page.locator('a[href="/apps/1"]').filter({ hasText: 'Built with' });
 			await card.getByText(/ v2$/).waitFor();
-			await card.getByText('Update available · v3').waitFor();
+			await card.getByText('v3 available').waitFor();
 			if (process.env.UI_SCREENSHOTS) {
 				await page.screenshot({ path: process.env.UI_SCREENSHOTS + '/apps-' + width + '.png' });
 			}
@@ -81,6 +90,7 @@ try {
 		}
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 		assert.equal(overflow, 0, path + ' overflow at ' + width + 'px: ' + overflow);
+		if (path === '/settings') await shot('settings');
 		if (process.env.UI_SCREENSHOTS && path === selector) {
 			await page.screenshot({ path: process.env.UI_SCREENSHOTS + '/selector-' + width + '.png', fullPage: true });
 		}
@@ -133,6 +143,59 @@ try {
 	await page.reload();
 	await page.getByText('3 of 3 selected').waitFor();
 
+	// Adding a source shows what it is and offers before anything uses it.
+	await page.goto('/sources');
+	await button('Add source').first().click();
+	const source = page.getByRole('dialog');
+	await source.getByLabel('Repository').fill('example/patches');
+	await shot('add-source');
+	await source.getByRole('button', { name: 'Add source' }).click();
+	await source.getByText('Patches for everyday apps').waitFor();
+	await source.getByText('This repository is archived').waitFor();
+	await source.getByText('7 of 7').waitFor();
+	await source.getByText('It also has 1 patch that can be applied to any app.').waitFor();
+	await source.getByRole('button', { name: 'Deselect all' }).click();
+	await source.getByText('YouTube is on your server and will stop getting patches').waitFor();
+	await source.getByRole('checkbox', { name: 'YouTube' }).click();
+	await source.getByLabel('Search apps').fill('notes');
+	await source.getByRole('checkbox', { name: 'Notes' }).click();
+	await source.getByLabel('Search apps').fill('');
+	await source.getByText('2 of 7').waitFor();
+	await shot('add-source-details');
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+	await button('Use this source').click();
+	await source.waitFor({ state: 'hidden' });
+	await page.getByText('2 of 7 apps').waitFor();
+	await page.getByText('This repository is archived').waitFor();
+	await shot('sources');
+	// The app's page puts it with the sources made for the app.
+	await page.goto('/apps/1');
+	await page.getByRole('checkbox', { name: 'patches', exact: true }).waitFor();
+	await page.getByText('1 patch for YouTube').waitFor();
+	await shot('app');
+	// The app's Google Play icon takes the place of its letter.
+	await page.waitForFunction(() => document.querySelector('main img[src="/api/icons/com.google.android.youtube"]')?.naturalWidth);
+	// A build that would install as another app says so next to the Build button.
+	const selectionApi = '**/api/profiles/1/selection';
+	await page.route(selectionApi, async (route) => {
+		const response = await route.fetch();
+		const package_change = { current: 'app.morphe.android.youtube', expected: 'com.google.android.youtube' };
+		await route.fulfill({ response, json: { ...(await response.json()), package_change } });
+	});
+	await page.reload();
+	await page.getByText('This build will be a separate app').waitFor();
+	await page.getByText("can't be installed while the original app is on the phone").waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+	await shot('package-change');
+	await page.unroute(selectionApi);
+	// Leave it as it was, for the checks that follow.
+	await page.goto('/sources');
+	await page.getByRole('button', { name: 'More for patches' }).click();
+	await page.getByRole('menuitem', { name: 'Delete source' }).click();
+	await button('Delete').click();
+	await page.getByRole('button', { name: 'More for patches' }).waitFor({ state: 'hidden' });
+	await page.goto(selector);
+
 	const nav = page.getByRole('navigation', { name: 'Main' });
 	const apps = nav.getByRole('link', { name: 'Apps', exact: true });
 	if (width < 768) {
@@ -159,7 +222,7 @@ try {
 	assert.equal(await nav.locator('[data-active]').count(), 1);
 	assert.equal(await nav.getByRole('link', { name: 'Public downloads' }).getAttribute('target'), '_blank');
 	if (process.env.UI_SCREENSHOTS) {
-		await page.locator('[data-sidebar="header"]').getByText('SuperMorph').waitFor();
+		await page.locator('[data-sidebar="header"]').getByText('SuperMorphe').waitFor();
 		await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
 		await page.screenshot({ path: process.env.UI_SCREENSHOTS + '/sidebar-' + width + '.png' });
 	}
@@ -175,7 +238,8 @@ try {
 	await apps.click();
 	if (width < 768) await nav.waitFor({ state: 'hidden' });
 	await page.locator('a[href="/apps/1"]').click();
-	await button('Remove app').click();
+	await page.getByRole('button', { name: /^More for / }).click();
+	await page.getByRole('menuitem', { name: 'Remove app' }).click();
 	const confirmation = page.getByRole('alertdialog');
 	await confirmation.getByRole('button', { name: 'Cancel' }).click();
 	await confirmation.waitFor({ state: 'hidden' });
@@ -189,19 +253,27 @@ try {
 	await page.getByText('Succeeded', { exact: true }).first().waitFor();
 	if (width < 768) await button('Menu').click();
 	await button('Account menu').click();
+	const beforeSignOut = errors.length;
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await page.waitForURL('**/login');
 	await page.goto('/downloads');
-	await button('QR').click();
+	const details = page.locator('summary').filter({ hasText: /patch(es)? from / });
+	await details.first().click();
+	await page.locator('a[href^="https://github.com/"]').first().waitFor();
+	await page.getByText('Get updates automatically').click();
+	await page.getByText('F-Droid, Droid-ify or Neo Store').waitFor();
+	await shot('downloads');
+	await button('QR').first().click();
 	await page.locator('[role="dialog"] svg[aria-label]').waitFor();
 	await page.keyboard.press('Escape');
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
-		page.getByRole('link', { name: 'Download', exact: true }).click()
+		page.getByRole('link', { name: /^Download / }).click()
 	]);
 	assert.match(download.suggestedFilename(), /\.apk$/);
 	assert.ok((await stat(await download.path())).size > 0);
-	assert.deepEqual(errors, []);
+	// The bell may refresh once more just as the session ends.
+	assert.deepEqual(errors.filter((e, i) => i < beforeSignOut || e !== '401 /api/notifications'), []);
 	console.log(width + 'px: layout, selection, build, logout, QR and download passed');
 } finally {
 	await browser.close();

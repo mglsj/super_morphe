@@ -1,4 +1,4 @@
-package app.supermorph.helper;
+package app.supermorphe.helper;
 
 import app.morphe.patcher.apk.ApkSigner;
 import app.morphe.patcher.apk.ApkUtils;
@@ -153,11 +153,11 @@ final class Publish {
 
     /** A key in a keystore, and the passwords that open them. */
     record Keys(File keystore, String alias, String password, String keyPassword) {
-        /** From the environment: SUPERMORPH_KEYSTORE_PASSWORD, and SUPERMORPH_KEY_PASSWORD when the key's differs. */
+        /** From the environment: SUPERMORPHE_KEYSTORE_PASSWORD, and SUPERMORPHE_KEY_PASSWORD when the key's differs. */
         static Keys fromEnv(File keystore, String alias) {
-            String password = System.getenv("SUPERMORPH_KEYSTORE_PASSWORD");
-            if (password == null || password.isEmpty()) throw new IllegalArgumentException("SUPERMORPH_KEYSTORE_PASSWORD is not set");
-            String keyPassword = System.getenv("SUPERMORPH_KEY_PASSWORD");
+            String password = System.getenv("SUPERMORPHE_KEYSTORE_PASSWORD");
+            if (password == null || password.isEmpty()) throw new IllegalArgumentException("SUPERMORPHE_KEYSTORE_PASSWORD is not set");
+            String keyPassword = System.getenv("SUPERMORPHE_KEY_PASSWORD");
             return new Keys(keystore, alias, password, keyPassword == null || keyPassword.isEmpty() ? password : keyPassword);
         }
 
@@ -213,7 +213,7 @@ final class Publish {
             case "DSA" -> "SHA256withDSA";
             default -> throw new IllegalArgumentException("unsupported key type " + key.getAlgorithm());
         };
-        byte[] message = "SuperMorph".getBytes(StandardCharsets.UTF_8);
+        byte[] message = "SuperMorphe".getBytes(StandardCharsets.UTF_8);
         Signature signer = Signature.getInstance(algorithm);
         signer.initSign(key);
         signer.update(message);

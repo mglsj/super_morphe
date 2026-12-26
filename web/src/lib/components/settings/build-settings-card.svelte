@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { identifier } from '#lib/forms.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { api } from '#lib/api/client.js';
+	import { plural } from '#lib/format.js';
 	import { withToast } from '#lib/toast.js';
 	import type { BuildSettings } from '#lib/api/gen/BuildSettings.js';
 	import Hammer from '@lucide/svelte/icons/hammer';
@@ -32,12 +33,11 @@
 	}
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><Hammer class="size-4" /> Builds</Card.Title>
-		<Card.Description>How much a build may use, and how many are kept.</Card.Description>
-	</Card.Header>
-	<Card.Content>
+<Disclosure icon={Hammer} hue="builds" title="Build limits" summary={`${current.java_memory} of memory, up to ${plural(current.timeout_minutes, 'minute')}`}>
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<p class="text-muted-foreground min-w-60 flex-1">How much a build may use, and how many are kept.</p>
+	</div>
+	<div>
 		<form class="grid gap-4" onsubmit={save}>
 			<div class="flex items-center justify-between gap-4">
 				<Label for="memory" class="grid gap-1 font-normal">
@@ -72,5 +72,5 @@
 				<Button type="submit" disabled={!dirty || saving}>Save</Button>
 			</div>
 		</form>
-	</Card.Content>
-</Card.Root>
+	</div>
+</Disclosure>

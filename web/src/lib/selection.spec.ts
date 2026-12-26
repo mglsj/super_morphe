@@ -62,8 +62,7 @@ function selection(patches: PatchState[]): ProfileSelection {
 			apk_source: 'upload',
 			signer_sha256: null,
 			checked_at: null,
-			check_error: null,
-			has_icon: false
+			check_error: null
 		},
 		profile: {
 			id: 1,
@@ -85,7 +84,8 @@ function selection(patches: PatchState[]): ProfileSelection {
 			{ source_id: 1, source_name: 'Morphe', bundle_version: 'v1', bundle_sha256: 'hash', resolved: { patches, removed: [] } },
 			{ source_id: 2, source_name: 'Not downloaded', bundle_version: null, bundle_sha256: null, resolved: { patches: [], removed: [] } }
 		],
-		files: []
+		files: [],
+		package_change: null
 	};
 }
 

@@ -12,30 +12,45 @@ use ts_rs::TS;
 use crate::{
     AppState,
     apps::{self, App},
+    builds::plan::Wanted,
     error::ApiResult,
     metadata::{VersionSummary, compare_versions, package_summaries},
     sources::pinned_bundles,
-    stores::{RemoteVersion, Store},
+    stores::{RemoteVersion, Store, same_code},
 };
 
-/// Where versions of an app can be had.
+/// Where builds of an app can be had. One version name can have several,
+/// told apart by version code.
 #[derive(Debug, Default)]
 pub struct Availability {
-    pub stored: HashSet<String>,
-    /// Version → the app's stores offering it, in the app's store order.
+    /// Version → version codes of the stored APKs.
+    pub stored: BTreeMap<String, Vec<Option<i64>>>,
+    /// Version → the stores' builds of it, in the app's store order.
     pub offered: BTreeMap<String, Vec<(Store, Option<i64>)>>,
+}
+
+/// Whether the build the patches need can be had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    No,
+    /// Only other builds of the version, which the patches don't accept.
+    OtherBuild,
+    Yes,
 }
 
 impl Availability {
     pub async fn load(db: &SqlitePool, app: &App) -> ApiResult<Self> {
-        let stored = sqlx::query_scalar("SELECT DISTINCT version FROM apk_file WHERE app_id = ?")
-            .bind(app.id)
-            .fetch_all(db)
-            .await?
-            .into_iter()
-            .collect();
+        let mut stored: BTreeMap<String, Vec<Option<i64>>> = BTreeMap::new();
+        for (version, code) in
+            sqlx::query_as::<_, (String, Option<i64>)>("SELECT version, version_code FROM apk_file WHERE app_id = ?")
+                .bind(app.id)
+                .fetch_all(db)
+                .await?
+        {
+            stored.entry(version).or_default().push(code);
+        }
         let rows: Vec<(Store, String, Option<i64>)> =
-            sqlx::query_as("SELECT store, version, version_code FROM store_version WHERE app_id = ?")
+            sqlx::query_as("SELECT store, version, version_code FROM store_version WHERE app_id = ? ORDER BY rowid")
                 .bind(app.id)
                 .fetch_all(db)
                 .await?;
@@ -48,8 +63,30 @@ impl Availability {
         Ok(Self { stored, offered })
     }
 
+    /// Whether any build of the version can be had.
     pub fn has(&self, version: &str) -> bool {
-        self.stored.contains(version) || self.offered.contains_key(version)
+        self.stored.contains_key(version) || self.offered.contains_key(version)
+    }
+
+    /// Whether `version` can be had with one of `codes` (any build when
+    /// empty). A build whose code isn't known is given the benefit of the doubt.
+    pub fn find(&self, version: &str, codes: &[i64]) -> Found {
+        if !self.has(version) {
+            return Found::No;
+        }
+        let stored = self.stored.get(version).into_iter().flatten().copied();
+        let offered = self.offered.get(version).into_iter().flatten().map(|(_, code)| *code);
+        let fits = |code: Option<i64>| code.is_none_or(|c| codes.iter().any(|w| same_code(*w, c)));
+        if codes.is_empty() || stored.chain(offered).any(fits) {
+            Found::Yes
+        } else {
+            Found::OtherBuild
+        }
+    }
+
+    /// Like [`find`](Self::find), but any build will do unless most patches need theirs.
+    pub fn suits(&self, version: &str, wanted: &Wanted) -> Found {
+        self.find(version, if wanted.strict { wanted.codes() } else { &[] })
     }
 
     /// The newest version a store offers.
@@ -63,7 +100,7 @@ impl Availability {
     /// The newest version stored or offered by a store.
     pub fn newest(&self) -> Option<&str> {
         self.stored
-            .iter()
+            .keys()
             .chain(self.offered.keys())
             .max_by(|a, b| compare_versions(a, b))
             .map(String::as_str)
@@ -71,17 +108,19 @@ impl Availability {
 }
 
 /// The version to build when following the bundle: the recommended one if
-/// it can be had, else the supported version with the most patches (newest
-/// first on ties) that can. If none can, the recommended one, so the build
-/// says what to upload.
+/// a build its patches accept can be had, else the supported version with
+/// the most patches (newest first on ties) that can. If none can, the
+/// recommended one, so the build says what to upload.
 pub fn choose(
     recommended: Option<&str>,
     versions: &[VersionSummary],
     allow_experimental: bool,
     available: &Availability,
+    wanted: impl Fn(&str) -> Wanted,
 ) -> Option<String> {
+    let suits = |v: &str| available.suits(v, &wanted(v)) == Found::Yes;
     if let Some(r) = recommended
-        && available.has(r)
+        && suits(r)
     {
         return Some(r.to_string());
     }
@@ -96,7 +135,7 @@ pub fn choose(
     });
     candidates
         .into_iter()
-        .find(|v| available.has(&v.version))
+        .find(|v| suits(&v.version))
         .map(|v| v.version.clone())
         .or_else(|| recommended.map(Into::into))
 }
@@ -125,18 +164,19 @@ pub struct AppVersions {
     pub versions: Vec<AppVersion>,
 }
 
-/// What the enabled bundles say about the package: the first bundle with
-/// patches for it, as a profile's selection does.
+/// What the enabled bundles together say about the package.
 async fn bundle_versions(state: &AppState, package: &str) -> ApiResult<(Option<String>, Vec<VersionSummary>)> {
-    for b in pinned_bundles(state).await?.into_iter().filter(|b| b.enabled) {
-        if let Some(s) = package_summaries(&b.meta.patches)
-            .into_iter()
-            .find(|s| s.package_name == package)
-        {
-            return Ok((s.recommended_version, s.versions));
-        }
-    }
-    Ok((None, vec![]))
+    let patches: Vec<_> = pinned_bundles(state)
+        .await?
+        .into_iter()
+        .filter(|b| b.enabled && b.apps.uses(package))
+        .flat_map(|b| b.meta.patches.clone())
+        .filter(|p| p.names(package))
+        .collect();
+    Ok(package_summaries(&patches)
+        .into_iter()
+        .find(|s| s.package_name == package)
+        .map_or((None, vec![]), |s| (s.recommended_version, s.versions)))
 }
 
 /// SHA-256 digests of the signing certificates that the enabled bundles'
@@ -161,7 +201,7 @@ pub async fn list(state: &AppState, app_id: i64) -> ApiResult<AppVersions> {
     let (recommended, supported) = bundle_versions(state, &app.package_name).await?;
 
     let mut all: HashSet<&str> = supported.iter().map(|v| v.version.as_str()).collect();
-    all.extend(available.stored.iter().map(String::as_str));
+    all.extend(available.stored.keys().map(String::as_str));
     all.extend(available.offered.keys().map(String::as_str));
     let mut versions: Vec<AppVersion> = all
         .into_iter()
@@ -172,11 +212,15 @@ pub async fn list(state: &AppState, app_id: i64) -> ApiResult<AppVersions> {
                 patch_count: s.map_or(0, |s| s.patch_count),
                 experimental: s.is_some_and(|s| s.experimental),
                 recommended: recommended.as_deref() == Some(version),
-                stored: available.stored.contains(version),
+                stored: available.stored.contains_key(version),
                 stores: available
                     .offered
                     .get(version)
-                    .map(|o| o.iter().map(|(s, _)| *s).collect())
+                    .map(|o| {
+                        let mut stores: Vec<Store> = o.iter().map(|(s, _)| *s).collect();
+                        stores.dedup();
+                        stores
+                    })
                     .unwrap_or_default(),
             }
         })
@@ -225,9 +269,13 @@ mod tests {
         }
     }
 
+    fn any_build(_: &str) -> Wanted {
+        Wanted::default()
+    }
+
     fn offering(versions: &[&str]) -> Availability {
         Availability {
-            stored: HashSet::new(),
+            stored: BTreeMap::new(),
             offered: versions
                 .iter()
                 .map(|v| (v.to_string(), vec![(Store::Apkpure, None)]))
@@ -238,7 +286,7 @@ mod tests {
     #[test]
     fn prefers_the_recommended_version() {
         let versions = [v("3.0", 10, false), v("2.0", 10, false)];
-        let got = choose(Some("2.0"), &versions, false, &offering(&["3.0", "2.0"]));
+        let got = choose(Some("2.0"), &versions, false, &offering(&["3.0", "2.0"]), any_build);
         assert_eq!(got.as_deref(), Some("2.0"));
     }
 
@@ -253,31 +301,47 @@ mod tests {
         let available = offering(&["4.0", "2.5", "2.0"]);
         // 3.0 can't be had; 2.0 has more patches than 2.5.
         assert_eq!(
-            choose(Some("3.0"), &versions, false, &available).as_deref(),
+            choose(Some("3.0"), &versions, false, &available, any_build).as_deref(),
             Some("2.0")
         );
         // Experimental versions only when allowed.
-        assert_eq!(choose(Some("3.0"), &versions, true, &available).as_deref(), Some("4.0"));
+        assert_eq!(
+            choose(Some("3.0"), &versions, true, &available, any_build).as_deref(),
+            Some("4.0")
+        );
     }
 
     #[test]
     fn keeps_the_recommendation_when_nothing_can_be_had() {
         let versions = [v("3.0", 10, false)];
         assert_eq!(
-            choose(Some("3.0"), &versions, false, &offering(&["1.0"])).as_deref(),
+            choose(Some("3.0"), &versions, false, &offering(&["1.0"]), any_build).as_deref(),
             Some("3.0")
         );
-        assert_eq!(choose(None, &[], false, &offering(&["1.0"])), None);
+        assert_eq!(choose(None, &[], false, &offering(&["1.0"]), any_build), None);
     }
 
     #[test]
     fn uploads_count() {
         let versions = [v("3.0", 10, false), v("2.0", 9, false)];
         let mut available = Availability::default();
-        available.stored.insert("2.0".into());
+        available.stored.insert("2.0".into(), vec![Some(200)]);
         assert_eq!(
-            choose(Some("3.0"), &versions, false, &available).as_deref(),
+            choose(Some("3.0"), &versions, false, &available, any_build).as_deref(),
             Some("2.0")
         );
+    }
+
+    #[test]
+    fn tells_the_needed_build_from_others_of_the_version() {
+        let mut a = Availability::default();
+        a.offered
+            .insert("1.0".into(), vec![(Store::Apkpure, Some(8)), (Store::Apkpure, Some(7))]);
+        assert_eq!(a.find("1.0", &[7]), Found::Yes);
+        assert_eq!(a.find("1.0", &[6]), Found::OtherBuild);
+        assert_eq!(a.find("1.0", &[]), Found::Yes);
+        assert_eq!(a.find("2.0", &[]), Found::No);
+        a.stored.insert("1.0".into(), vec![Some(6)]);
+        assert_eq!(a.find("1.0", &[6]), Found::Yes);
     }
 }

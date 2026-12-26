@@ -5,7 +5,7 @@ mod common;
 use axum::http::StatusCode;
 use common::{DEFAULT_SIGNER, TestApp, YOUTUBE, apk, signed_apk, spawn, yt_patch};
 use serde_json::{Value, json};
-use supermorph::stores::Store;
+use supermorphe::stores::Store;
 
 const OTHER_SIGNER: &str = "0000000000000000000000000000000000000000000000000000000000000bad";
 
@@ -497,10 +497,9 @@ async fn pinned_arm_builds_share_a_version_and_retry_independently() {
     offer(708120120, "arm64-v8a");
     offer(708120118, "universal");
     let ids = queued(&check(&t, &c).await);
-    assert_eq!(ids.len(), 2);
-    let missing = t.wait_build(ids[0], &c).await;
-    assert_eq!(missing["missing_apk"], "20.1.0", "{missing}");
-    let arm64 = t.wait_build(ids[1], &c).await;
+    // Only the build that can be had: a 32-bit one would fail every check.
+    assert_eq!(ids.len(), 1);
+    let arm64 = t.wait_build(ids[0], &c).await;
     assert_eq!(arm64["status"], "succeeded", "{arm64}");
     assert_eq!(arm64["plan"]["abis"], json!(["arm64-v8a"]));
     offer(708120119, "armeabi-v7a");
@@ -544,6 +543,98 @@ async fn a_store_download_with_only_armv7_warns_on_the_default_profile() {
             .unwrap()
             .contains("armeabi-v7a")
     );
-    let log = supermorph::builds::log(&t.state, ids[0]).await.unwrap();
+    let log = supermorphe::builds::log(&t.state, ids[0]).await.unwrap();
     assert!(log.iter().any(|line| line.contains("Warning: ARM64")));
+}
+
+fn pinned_patches(codes: Value) -> Value {
+    let mut patches = patches();
+    for p in patches.as_array_mut().unwrap() {
+        if let Some(targets) = p["compatiblePackages"][0]["targets"].as_array_mut() {
+            for t in targets {
+                t["versionCodes"] = codes[t["version"].as_str().unwrap()].clone();
+            }
+        }
+    }
+    patches
+}
+
+fn build_of(version: &str, code: i64) -> Vec<u8> {
+    serde_json::to_vec(&json!({"packageName": YOUTUBE, "versionName": version, "versionCode": code})).unwrap()
+}
+
+#[tokio::test]
+async fn downloads_the_pinned_build_of_several_with_one_version_name() {
+    // The same code for every architecture, which needs no split build.
+    let pins = json!({"20.1.0": {"ARM64_V8A": 7, "ARMEABI_V7A": 7}});
+    let (t, c, _, _) = with_app(pinned_patches(pins), "apkpure").await;
+    for code in [7, 6, 9] {
+        t.stores
+            .offer(Store::Apkpure, YOUTUBE, "20.1.0", code, build_of("20.1.0", code));
+    }
+    let ids = queued(&check(&t, &c).await);
+    assert_eq!(ids.len(), 1);
+    let b = t.wait_build(ids[0], &c).await;
+    assert_eq!(b["status"], "succeeded", "{b}");
+    let code: i64 = sqlx::query_scalar("SELECT version_code FROM apk_file WHERE id = ?")
+        .bind(b["apk_file_id"].as_i64().unwrap())
+        .fetch_one(&t.state.db)
+        .await
+        .unwrap();
+    assert_eq!(code, 7);
+    assert!(queued(&check(&t, &c).await).is_empty());
+}
+
+#[tokio::test]
+async fn a_wrong_stored_build_is_replaced_from_the_store() {
+    let pins = json!({"20.1.0": {"ARM64_V8A": 7}});
+    let (t, c, app, profile) = with_app(pinned_patches(pins), "apkpure").await;
+    let up = t
+        .upload(
+            &format!("/api/apps/{app}/apks"),
+            "wrong.apk",
+            &build_of("20.1.0", 9),
+            &c,
+        )
+        .await;
+    assert_eq!(up.status, StatusCode::OK, "{:?}", up.body);
+    t.stores
+        .offer(Store::Apkpure, YOUTUBE, "20.1.0", 7, build_of("20.1.0", 7));
+    // A manual build, before any check has listed what the store offers.
+    let queued = t
+        .call(
+            "POST",
+            &format!("/api/profiles/{profile}/build"),
+            Some(json!({})),
+            Some(&c),
+        )
+        .await;
+    let b = t.wait_build(queued.body["id"].as_i64().unwrap(), &c).await;
+    assert_eq!(b["status"], "succeeded", "{b}");
+    assert_ne!(b["apk_file_id"], up.body["id"]);
+}
+
+#[tokio::test]
+async fn an_unlisted_build_is_asked_for_and_the_error_names_what_there_is() {
+    let pins = json!({"20.1.0": {"ARM64_V8A": 7}});
+    let (t, c, _, profile) = with_app(pinned_patches(pins), "apkpure").await;
+    t.stores
+        .offer(Store::Apkpure, YOUTUBE, "20.1.0", 9, build_of("20.1.0", 9));
+    // Nothing that would be bound to fail is queued on its own.
+    assert!(queued(&check(&t, &c).await).is_empty());
+    let run = t
+        .call(
+            "POST",
+            &format!("/api/profiles/{profile}/build"),
+            Some(json!({})),
+            Some(&c),
+        )
+        .await;
+    let b = t.wait_build(run.body["id"].as_i64().unwrap(), &c).await;
+    assert_eq!(b["missing_apk"], "20.1.0", "{b}");
+    let error = b["error"].as_str().unwrap();
+    assert!(error.contains("version code 7 (arm64-v8a)"), "{error}");
+    assert!(error.contains("list 20.1.0 with version code 9"), "{error}");
+    // The wrong build was never downloaded.
+    assert!(t.stores.downloads.lock().unwrap().is_empty());
 }

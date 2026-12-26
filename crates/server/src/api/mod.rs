@@ -66,7 +66,7 @@ pub(crate) fn private(mut response: Response) -> Response {
 /// Header every non-GET API request must carry. Browsers can't add custom
 /// headers to cross-site requests without a CORS preflight, which we never
 /// allow, so this blocks CSRF.
-pub const CSRF_HEADER: &str = "x-supermorph-csrf";
+pub const CSRF_HEADER: &str = "x-supermorphe-csrf";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -92,6 +92,9 @@ pub fn router() -> Router<AppState> {
         .route("/sources/{id}/refresh", post(sources::refresh))
         .route("/sources/{id}/apply-update", post(sources::apply_update))
         .route("/sources/{id}/bundle", get(sources::bundle))
+        .route("/sources/{id}/details", get(sources::details))
+        .route("/sources/{id}/apps", put(sources::choose_apps))
+        .route("/apps/{id}/sources", get(sources::for_app))
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/available", get(apps::available))
         .route("/apps/{id}", get(apps::get).patch(apps::update).delete(apps::delete))
@@ -99,7 +102,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{id}/signer", delete(apps::clear_signer))
         .route("/apps/{id}/versions", get(apps::app_versions))
         .route("/apps/{id}/check", post(apps::check_app))
-        .route("/apps/{id}/icon", get(apps::icon))
+        .route("/icons/{package}", get(apps::icon))
         .route("/settings", get(settings::get))
         .route("/settings/automation", put(settings::set_automation))
         .route("/settings/builds", put(settings::set_builds))

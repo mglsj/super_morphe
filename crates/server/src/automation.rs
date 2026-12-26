@@ -187,18 +187,7 @@ async fn auto_build(state: &AppState, profile_id: i64) -> ApiResult<Vec<i64>> {
             None => return Ok(vec![]),
         },
     };
-    if !available.has(&version) {
-        return Ok(vec![]);
-    }
-    let wanted = builds::plan::wanted_codes(&sel, Some(&version));
-    let code = if wanted.is_empty() {
-        None
-    } else {
-        crate::apk_files::pick(&state.db, sel.app.id, Some(&version), &wanted, false)
-            .await?
-            .and_then(|apk| apk.version_code)
-    };
-    match builds::enqueue_auto(state, &sel, &version, code).await {
+    match builds::enqueue_auto(state, &sel, &version, &available).await {
         Ok(ids) => Ok(ids),
         // Already building; the next check looks again.
         Err(ApiError::Conflict(_)) => Ok(vec![]),

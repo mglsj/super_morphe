@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -20,7 +20,7 @@
 		busy = true;
 		const blob = await withToast(() => api().backup(passphrase), 'Backup downloaded');
 		if (blob) {
-			saveFile(blob, `supermorph-backup-${new Date().toISOString().slice(0, 10)}.zip`);
+			saveFile(blob, `supermorphe-backup-${new Date().toISOString().slice(0, 10)}.zip`);
 			passphrase = confirm = '';
 			onbackup?.();
 		}
@@ -28,16 +28,13 @@
 	}
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><DatabaseBackup class="size-4" /> Backup</Card.Title>
-		<Card.Description>
-			Everything needed to set this server up again: apps, profiles, patch choices, sources and their bundles,
+<Disclosure icon={DatabaseBackup} title="Backup" summary="Download everything needed to set up a new server">
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<p class="text-muted-foreground min-w-60 flex-1">Everything needed to set this server up again: apps, profiles, patch choices, sources and their bundles,
 			uploaded option files, the signing keys and the Google Play account. APKs and build files are left out; they
-			are downloaded and built again. Restore it on the setup page of a new server.
-		</Card.Description>
-	</Card.Header>
-	<Card.Content>
+			are downloaded and built again. Restore it on the setup page of a new server.</p>
+	</div>
+	<div>
 		<form class="grid gap-4" onsubmit={backup}>
 			<p class="text-muted-foreground text-sm">
 				The zip is encrypted with this passphrase (AES-256). Without it the backup can't be restored, and nobody
@@ -67,5 +64,5 @@
 				</Button>
 			</div>
 		</form>
-	</Card.Content>
-</Card.Root>
+	</div>
+</Disclosure>

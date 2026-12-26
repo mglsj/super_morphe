@@ -27,7 +27,8 @@ struct Credential {
     id: i64,
     name: String,
     scopes: String,
-    expires_at: i64,
+    /// None: until it is revoked.
+    expires_at: Option<i64>,
     last_used: Option<i64>,
     revoked_at: Option<i64>,
 }
@@ -42,7 +43,10 @@ struct Audit {
 #[derive(Deserialize)]
 pub struct Create {
     name: String,
-    days: i64,
+    /// Null for a token that never expires; must be given, so leaving it out
+    /// can't make one by accident.
+    #[serde(deserialize_with = "Option::deserialize")]
+    days: Option<i64>,
     scopes: Vec<String>,
 }
 #[derive(Deserialize)]
@@ -80,13 +84,13 @@ pub async fn create(_: AdminSession, State(s): State<AppState>, Json(b): Json<Cr
     }
     if b.name.trim().is_empty()
         || b.name.len() > 80
-        || !(1..=365).contains(&b.days)
+        || b.days.is_some_and(|d| !(1..=365).contains(&d))
         || b.scopes.is_empty()
         || b.scopes.len() > 5
         || b.scopes.iter().any(|x| !SCOPES.contains(&x.as_str()))
     {
         return Err(ApiError::BadRequest(
-            "Choose a name, valid scopes and 1 to 365 days".into(),
+            "Choose a name, valid scopes and 1 to 365 days, or no expiry".into(),
         ));
     }
     let token = format!("sm_{}", hex::encode(rand::random::<[u8; 32]>()));
@@ -145,6 +149,7 @@ pub async fn metadata(State(s): State<AppState>) -> Response {
 async fn introspect(s: &AppState, token: &str) -> Option<Principal> {
     let (resource, issuer, endpoint) = oauth(s)?;
     let client = reqwest::Client::builder()
+        .no_gzip()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(5))
         .build()
@@ -260,7 +265,7 @@ pub async fn authorize(s: &AppState, h: &HeaderMap) -> Result<Principal, Respons
         .filter(|v| !v.is_empty() && v.len() < 8192)
         .ok_or_else(denied)?;
     let p = if token.starts_with("sm_") {
-        let row:Option<(i64,String,String)>=sqlx::query_as("SELECT id,name,scopes FROM agent_credentials WHERE digest=? AND revoked_at IS NULL AND expires_at>unixepoch()").bind(digest(token)).fetch_optional(&s.db).await.map_err(|_|denied())?;
+        let row:Option<(i64,String,String)>=sqlx::query_as("SELECT id,name,scopes FROM agent_credentials WHERE digest=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>unixepoch())").bind(digest(token)).fetch_optional(&s.db).await.map_err(|_|denied())?;
         let (id, name, scopes) = row.ok_or_else(denied)?;
         Principal {
             actor: format!("#{id} {name}"),
@@ -281,7 +286,7 @@ pub async fn authorize(s: &AppState, h: &HeaderMap) -> Result<Principal, Respons
         return Err(StatusCode::TOO_MANY_REQUESTS.into_response());
     }
     if token.starts_with("sm_") {
-        let used=sqlx::query("UPDATE agent_credentials SET last_used=unixepoch() WHERE digest=? AND revoked_at IS NULL AND expires_at>unixepoch()").bind(digest(token)).execute(&s.db).await.map_err(|_|denied())?;
+        let used=sqlx::query("UPDATE agent_credentials SET last_used=unixepoch() WHERE digest=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>unixepoch())").bind(digest(token)).execute(&s.db).await.map_err(|_|denied())?;
         if used.rows_affected() == 0 {
             return Err(denied());
         }

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.js';
+	import PageHeader from '#lib/components/app/page-header.svelte';
+	import Hammer from '@lucide/svelte/icons/hammer';
 	import BuildList from '#lib/components/builds/build-list.svelte';
 	import { api } from '#lib/api/client.js';
 	import { withToast } from '#lib/toast.js';
@@ -25,16 +27,15 @@
 </script>
 
 <div class="mx-auto grid max-w-5xl gap-6">
-	<div>
-		<h1 class="text-2xl font-semibold tracking-tight">Builds</h1>
-		<p class="text-muted-foreground mt-1 text-sm">
-			{#if data.app}
-				Builds of {data.app.name}. <a class="underline" href="/builds">Show all</a>
-			{:else}
-				Every build, newest first. One runs at a time; the rest wait in the queue.
-			{/if}
-		</p>
-	</div>
+	<PageHeader
+		icon={Hammer}
+		title={data.app ? `Builds of ${data.app.name}` : 'Builds'}
+		description={data.app ? undefined : 'One runs at a time; the rest wait their turn.'}
+	>
+		{#snippet actions()}
+			{#if data.app}<Button variant="outline" href="/builds">Show all builds</Button>{/if}
+		{/snippet}
+	</PageHeader>
 	<!-- Paging keeps only the first page live; older pages don't change. -->
 	<BuildList
 		bind:builds

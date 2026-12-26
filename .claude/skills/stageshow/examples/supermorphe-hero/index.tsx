@@ -1,7 +1,7 @@
 import { Avatar, Badge, Bar, Row, Stage, Text, Window } from '../../kit'
 import './hero.css'
 
-// SuperMorph's dashboard as a README hero: the window is pinned top-left and
+// SuperMorphe's dashboard as a README hero: the window is pinned top-left and
 // runs off the right and bottom; a satellite card (what a phone sees in the
 // F-Droid repo) straddles its right edge. Real words only on the three builds
 // and the satellite; bars for everything the crop takes.
@@ -12,14 +12,14 @@ const BUILDS: { name: string; sub: string; tone: 'success' | 'accent'; label: st
   { name: 'YouTube', sub: '20.14.43 · 36 patches', tone: 'success', label: 'Built', when: '2 min ago' },
 ]
 
-export default function SuperMorphHero() {
+export default function SuperMorpheHero() {
   return (
     <Stage width={880} height={440} className="sm-hero">
       {() => (
         <>
-          <Window url="supermorph.lan:8080" className="sm-window">
+          <Window url="supermorphe.lan:8080" className="sm-window">
             <aside className="sm-sidebar">
-              <Text className="sm-brand">SuperMorph</Text>
+              <Text className="sm-brand">SuperMorphe</Text>
               {NAV.map((label, i) => (
                 <div key={label} className="sm-nav" data-on={i === 0 || undefined}>
                   <Bar w={11} h={11} r={3} tone={i === 0 ? 4 : 3} />

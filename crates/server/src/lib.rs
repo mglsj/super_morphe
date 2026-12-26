@@ -1,4 +1,4 @@
-//! SuperMorph server library. `main.rs` is a thin CLI over this.
+//! SuperMorphe server library. `main.rs` is a thin CLI over this.
 
 pub mod agents;
 pub mod api;
@@ -12,6 +12,7 @@ pub mod builds;
 pub mod config;
 pub mod error;
 pub mod github;
+pub mod icons;
 pub mod mcp;
 pub mod metadata;
 pub mod morphe;

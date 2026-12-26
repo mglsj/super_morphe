@@ -41,7 +41,7 @@ export async function checkActivity(page, width) {
 	const feed = await (await page.request.get('/api/notifications')).json();
 	const key = feed.items.find(n => n.kind === 'key' && !n.resolved_at);
 	const mark = await page.request.post('/api/notifications', {
-		headers: { 'x-supermorph-csrf': '1' }, data: { action: 'unread', id: key.id }
+		headers: { 'x-supermorphe-csrf': '1' }, data: { action: 'unread', id: key.id }
 	});
 	assert.equal(mark.status(), 200);
 	await page.locator('[data-unread="1"]').waitFor();
@@ -53,6 +53,8 @@ export async function checkActivity(page, width) {
 	await toggle.click();
 	await button('Create agent token').click();
 	await page.getByLabel('Agent name').fill('UI test ' + width);
+	await page.getByLabel('Never expires').click();
+	if (process.env.UI_SCREENSHOTS) await page.screenshot({ path: process.env.UI_SCREENSHOTS + '/agent-token-' + width + '.png' });
 	const response = page.waitForResponse(r => r.url().endsWith('/api/agents') && r.request().method() === 'POST');
 	await button('Generate token').click();
 	const {token} = await (await response).json();
@@ -63,7 +65,16 @@ export async function checkActivity(page, width) {
 	const listing = await (await call('tools/list')).json();
 	assert.ok(listing.result.tools.some(t => t.name === 'get_server_status'));
 	assert.ok(!listing.result.tools.some(t => t.name === 'trigger_build'));
-	await button('Copy token').waitFor();
+	// Over plain http there is no Clipboard API, and the dialog holds the focus.
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await page.evaluate(async () => {
+		window.realClipboard = navigator.clipboard;
+		await window.realClipboard.writeText('before');
+		Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+	});
+	await button('Copy token').click();
+	await page.getByRole('button', { name: 'Copied' }).waitFor();
+	assert.equal(await page.evaluate(() => window.realClipboard.readText()), token);
 	await button('Done').click();
 	await page.getByText('UI test ' + width + ' ·', {exact:false}).first().waitFor();
 	await noOverflow();
@@ -73,6 +84,7 @@ export async function checkActivity(page, width) {
 	assert.equal((await call('ping')).status(), 401);
 	await toggle.click();
 	await button('Create agent token').waitFor({state:'hidden'});
+	await page.locator('#notifications > summary').click();
 	await button('Save preferences').click();
 	await page.getByText('Preferences saved').first().waitFor();
 	await page.goto('/');

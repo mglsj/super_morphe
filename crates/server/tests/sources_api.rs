@@ -416,3 +416,195 @@ async fn get_one_source() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// A bundle with one patch per package, and a universal one.
+fn bundle_for(tag: &str, packages: &[&str]) -> Vec<u8> {
+    let mut patches: Vec<Value> = packages
+        .iter()
+        .map(|p| {
+            let mut patch = common::yt_patch(&format!("Patch {p}"), true, json!([]));
+            patch["compatiblePackages"][0]["packageName"] = json!(p);
+            patch
+        })
+        .collect();
+    patches.push(
+        json!({"name": "Anywhere", "description": null, "default": false, "category": null,
+        "compatiblePackages": null, "dependencies": [], "options": []}),
+    );
+    common::bundle_with(tag, None, json!(patches))
+}
+
+async fn add_source(t: &common::TestApp, c: &str, repo: &str) -> i64 {
+    let r = t
+        .call("POST", "/api/sources", Some(json!({"repo": repo})), Some(c))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    r.body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn abandoned_repositories_are_flagged() {
+    let t = spawn().await;
+    let c = t.setup().await;
+    t.github
+        .publish("a/b", "v1", false, "p.mpp", bundle_for("1", &["com.x.one"]));
+    let id = add_source(&t, &c, "a/b").await;
+    let info = |archived, pushed: &str| supermorphe::github::RepoInfo {
+        description: Some("Patches".into()),
+        stars: 12,
+        archived,
+        pushed_at: Some(pushed.into()),
+    };
+    let refresh = format!("/api/sources/{id}/refresh");
+    let set = |i| t.github.repos.lock().unwrap().insert("a/b".into(), i);
+
+    set(info(false, "2999-01-01T00:00:00Z"));
+    let r = t.call("POST", &refresh, None, Some(&c)).await;
+    assert_eq!(r.body["warning"], Value::Null);
+    assert_eq!(r.body["description"], "Patches");
+    assert_eq!(r.body["stars"], 12);
+    set(info(false, "2020-01-01T00:00:00Z"));
+    let r = t.call("POST", &refresh, None, Some(&c)).await;
+    assert_eq!(r.body["warning"], "inactive");
+    assert_eq!(r.body["last_activity_at"], 1577836800);
+    set(info(true, "2999-01-01T00:00:00Z"));
+    let r = t.call("POST", &refresh, None, Some(&c)).await;
+    assert_eq!(r.body["warning"], "archived");
+
+    t.github.gone.lock().unwrap().push("a/b".into());
+    let r = t.call("POST", &refresh, None, Some(&c)).await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY);
+    let s = t.call("GET", &format!("/api/sources/{id}"), None, Some(&c)).await;
+    assert_eq!(s.body["warning"], "deleted");
+    // The downloaded bundle stays usable.
+    assert_eq!(s.body["bundle"]["patch_count"], 2);
+}
+
+#[tokio::test]
+async fn apps_of_a_source_can_be_left_out() {
+    let t = spawn().await;
+    let c = t.setup().await;
+    t.github.publish(
+        "a/b",
+        "v1",
+        false,
+        "p.mpp",
+        bundle_for("1", &["com.x.one", "com.x.two"]),
+    );
+    let id = add_source(&t, &c, "a/b").await;
+    // Nothing downloaded yet: details say so instead of failing.
+    let d = t
+        .call("GET", &format!("/api/sources/{id}/details"), None, Some(&c))
+        .await;
+    assert_eq!(d.status, StatusCode::OK);
+    assert_eq!(d.body["apps"], json!([]));
+    t.call("POST", &format!("/api/sources/{id}/refresh"), None, Some(&c))
+        .await;
+    let app = t
+        .call(
+            "POST",
+            "/api/apps",
+            Some(json!({"package_name": "com.x.two"})),
+            Some(&c),
+        )
+        .await;
+    let profile = app.body["profiles"][0]["id"].as_i64().unwrap();
+    let selection = format!("/api/profiles/{profile}/selection");
+    let s = t.call("GET", &selection, None, Some(&c)).await;
+    assert_eq!(s.body["sources"].as_array().unwrap().len(), 1);
+
+    let apps = format!("/api/sources/{id}/apps");
+    let bad = json!({"include_new_apps": true, "used": ["com.x.nine"]});
+    assert_eq!(
+        t.call("PUT", &apps, Some(bad), Some(&c)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let only_one = json!({"include_new_apps": false, "used": ["com.x.one"]});
+    let d = t.call("PUT", &apps, Some(only_one), Some(&c)).await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.body);
+    assert_eq!(d.body["universal_patch_count"], 1);
+    assert_eq!(d.body["source"]["used_app_count"], 1);
+    assert_eq!(d.body["apps"][1]["used"], false);
+    assert_eq!(d.body["apps"][1]["app_id"], app.body["id"]);
+
+    // Not offered any more, and gone from the app's builds.
+    let available = t.call("GET", "/api/apps/available", None, Some(&c)).await;
+    let names: Vec<&str> = available
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["package_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["com.x.one"]);
+    let s = t.call("GET", &selection, None, Some(&c)).await;
+    assert_eq!(s.body["sources"], json!([]));
+
+    // An app a later release adds follows the switch, and counts as new.
+    t.github.publish(
+        "a/b",
+        "v2",
+        false,
+        "p.mpp",
+        bundle_for("2", &["com.x.one", "com.x.three", "com.x.two"]),
+    );
+    t.call("POST", &format!("/api/sources/{id}/refresh"), None, Some(&c))
+        .await;
+    let r = t
+        .call("POST", &format!("/api/sources/{id}/apply-update"), None, Some(&c))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["used_app_count"], 1);
+    let d = t
+        .call("GET", &format!("/api/sources/{id}/details"), None, Some(&c))
+        .await;
+    let new: Vec<_> = d.body["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["is_new"] == true)
+        .map(|a| (a["package_name"].as_str().unwrap(), a["used"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(new, [("com.x.three", false)]);
+}
+
+#[tokio::test]
+async fn an_apps_sources_are_ranked_by_what_they_offer() {
+    let t = spawn().await;
+    let c = t.setup().await;
+    for (repo, packages) in [
+        ("a/universal", &[][..]),
+        ("b/other", &["com.x.one"][..]),
+        ("c/match", &["com.x.two"][..]),
+    ] {
+        t.github.publish(repo, "v1", false, "p.mpp", bundle_for("1", packages));
+        let id = add_source(&t, &c, repo).await;
+        t.call("POST", &format!("/api/sources/{id}/refresh"), None, Some(&c))
+            .await;
+    }
+    let app = t
+        .call(
+            "POST",
+            "/api/apps",
+            Some(json!({"package_name": "com.x.two"})),
+            Some(&c),
+        )
+        .await;
+    let r = t
+        .call("GET", &format!("/api/apps/{}/sources", app.body["id"]), None, Some(&c))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    // Both of the middle ones have a universal patch, so they go by name.
+    let got: Vec<_> = r
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["repo"].as_str().unwrap(), s["patch_count"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        [("c/match", 1), ("b/other", 0), ("a/universal", 0), (OFFICIAL_REPO, 0)]
+    );
+    assert_eq!(r.body[3]["downloaded"], false);
+}

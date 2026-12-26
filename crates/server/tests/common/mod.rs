@@ -17,9 +17,9 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use supermorph::{
+use supermorphe::{
     AppState, Config, app,
-    github::{Asset, Downloaded, Release, ReleaseClient},
+    github::{Asset, Downloaded, Release, ReleaseClient, RepoInfo},
     metadata::BundleMetadata,
     morphe::{ApkInfo, BuiltApk, CheckedKeystore, NewKeystore, PatchReport, PatchRun, PatchTool, Signing},
     state::Services,
@@ -82,7 +82,7 @@ impl TestApp {
     ) -> Resp {
         let mut req = Request::builder().method(method).uri(path);
         if csrf {
-            req = req.header("x-supermorph-csrf", "1");
+            req = req.header("x-supermorphe-csrf", "1");
         }
         if let Some(c) = cookie {
             req = req.header(header::COOKIE, c);
@@ -126,6 +126,10 @@ impl TestApp {
 pub struct FakeGitHub {
     releases: Mutex<HashMap<String, Vec<Release>>>,
     files: Mutex<HashMap<String, Vec<u8>>>,
+    /// Repositories with details; others have none worth noting.
+    pub repos: Mutex<HashMap<String, RepoInfo>>,
+    /// Repositories that were deleted.
+    pub gone: Mutex<Vec<String>>,
 }
 
 impl FakeGitHub {
@@ -137,6 +141,7 @@ impl FakeGitHub {
             tag_name: tag.into(),
             prerelease,
             draft: false,
+            published_at: None,
             assets: vec![Asset {
                 name: asset.into(),
                 browser_download_url: url,
@@ -154,6 +159,13 @@ impl FakeGitHub {
 
 #[async_trait]
 impl ReleaseClient for FakeGitHub {
+    async fn repo(&self, repo: &str) -> anyhow::Result<Option<RepoInfo>> {
+        if self.gone.lock().unwrap().iter().any(|r| r == repo) {
+            return Ok(None);
+        }
+        Ok(Some(self.repos.lock().unwrap().get(repo).cloned().unwrap_or_default()))
+    }
+
     async fn releases(&self, repo: &str) -> anyhow::Result<Vec<Release>> {
         Ok(self.releases.lock().unwrap().get(repo).cloned().unwrap_or_default())
     }
@@ -422,6 +434,10 @@ pub struct FakeStores {
     pub broken: Mutex<Vec<Store>>,
     /// (store, version) of each download.
     pub downloads: Mutex<Vec<(Store, String)>>,
+    /// The icons the stores have.
+    pub icons: Mutex<HashMap<(Store, String), Vec<u8>>>,
+    /// Each time an icon was asked for.
+    pub icon_requests: Mutex<Vec<(Store, String)>>,
 }
 
 impl FakeStores {
@@ -452,6 +468,14 @@ impl FakeStores {
 
 #[async_trait]
 impl AppStores for FakeStores {
+    async fn icon(&self, store: Store, package: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        self.icon_requests.lock().unwrap().push((store, package.into()));
+        if self.broken.lock().unwrap().contains(&store) {
+            anyhow::bail!("store unavailable");
+        }
+        Ok(self.icons.lock().unwrap().get(&(store, package.into())).cloned())
+    }
+
     async fn play_sign_in(&self, email: &str, oauth_token: &str, device: &str) -> anyhow::Result<PlayAccount> {
         if oauth_token != "oauth2_4/good" {
             anyhow::bail!("Google rejected the token");
@@ -484,7 +508,7 @@ impl AppStores for FakeStores {
         store: Store,
         package: &str,
         version: &RemoteVersion,
-        abi: Option<&str>,
+        _abi: Option<&str>,
         play: Option<&PlayAccount>,
         dir: &Path,
     ) -> anyhow::Result<std::path::PathBuf> {
@@ -497,7 +521,8 @@ impl AppStores for FakeStores {
             .and_then(|o| {
                 o.iter()
                     .find(|(v, _)| {
-                        v.version == version.version && (abi.is_none() || v.version_code == version.version_code)
+                        v.version == version.version
+                            && (version.version_code.is_none() || v.version_code == version.version_code)
                     })
                     .map(|(_, b)| b.clone())
             })
@@ -679,7 +704,7 @@ impl TestApp {
         let mut req = Request::builder()
             .method(method)
             .uri(path)
-            .header("x-supermorph-csrf", "1")
+            .header("x-supermorphe-csrf", "1")
             .header(
                 header::CONTENT_TYPE,
                 format!("multipart/form-data; boundary={boundary}"),
@@ -712,7 +737,7 @@ impl TestApp {
         let req = Request::builder()
             .method("POST")
             .uri(path)
-            .header("x-supermorph-csrf", "1")
+            .header("x-supermorphe-csrf", "1")
             .header(header::COOKIE, cookie)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
@@ -735,7 +760,7 @@ impl TestApp {
         let req = Request::builder()
             .method("POST")
             .uri(path)
-            .header("x-supermorph-csrf", "1")
+            .header("x-supermorphe-csrf", "1")
             .header(header::COOKIE, cookie)
             .header(
                 header::CONTENT_TYPE,

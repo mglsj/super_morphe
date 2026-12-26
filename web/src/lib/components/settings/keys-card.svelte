@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { identifier } from '#lib/forms.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -36,6 +36,7 @@
 		}
 	];
 
+	const unsaved = $derived(keys.some((k) => keystore[k.purpose]?.backed_up_at === null));
 	let secrets = $state<Partial<Record<KeyPurpose, KeystoreSecret>>>({});
 	let replacing = $state<(typeof keys)[number] | null>(null);
 	let file = $state<FileList>();
@@ -57,7 +58,7 @@
 	async function download(purpose: KeyPurpose) {
 		const blob = await withToast(() => api().keystoreFile(purpose));
 		if (!blob) return;
-		saveFile(blob, `supermorph-${purpose}.keystore`);
+		saveFile(blob, `supermorphe-${purpose}.keystore`);
 		// The download marked it backed up.
 		await refresh();
 	}
@@ -89,14 +90,14 @@
 	}
 </script>
 
-<Card.Root id="keys">
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><KeyRound class="size-4" /> Signing keys</Card.Title>
-		<Card.Description>
-			Keep a copy of both: without them a new server can't update the apps on your phones. A backup holds them too.
-		</Card.Description>
-	</Card.Header>
-	<Card.Content class="grid gap-6 text-sm">
+<Disclosure id="keys" icon={KeyRound} title="Signing keys" summary={unsaved ? 'Not backed up yet' : 'Prove to phones that updates are yours'}>
+	{#snippet badge()}
+		{#if unsaved}<Badge variant="destructive">Back up</Badge>{/if}
+	{/snippet}
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<p class="text-muted-foreground min-w-60 flex-1">Keep a copy of both: without them a new server can't update the apps on your phones. A backup holds them too.</p>
+	</div>
+	<div class="grid gap-6 text-sm">
 		{#each keys as k (k.purpose)}
 			{@const view = keystore[k.purpose]}
 			<div class="grid gap-2">
@@ -138,8 +139,8 @@
 				</div>
 			</div>
 		{/each}
-	</Card.Content>
-</Card.Root>
+	</div>
+</Disclosure>
 
 <Dialog.Root open={replacing !== null} onOpenChange={(o) => !o && (replacing = null)}>
 	<Dialog.Content class="sm:max-w-lg">

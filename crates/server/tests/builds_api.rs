@@ -161,7 +161,7 @@ async fn builds_the_target_version_and_serves_it() {
         assert_eq!(run.bundles, 1);
     }
     let ks = t.call("GET", "/api/keystore", None, Some(&c)).await;
-    assert_eq!(ks.body["apk"]["alias"], "SuperMorph");
+    assert_eq!(ks.body["apk"]["alias"], "SuperMorphe");
 
     let log = t
         .call("GET", &format!("/api/builds/{}/log", b["id"]), None, Some(&c))
@@ -197,6 +197,11 @@ async fn builds_the_target_version_and_serves_it() {
     let d = t.call("GET", "/api/public/downloads", None, None).await;
     assert_eq!(d.status, StatusCode::OK);
     assert_eq!(d.body[0]["file_name"], name);
+    // What it was patched with, but never option values.
+    let source = &d.body[0]["sources"][0];
+    assert_eq!(source["repo"], common::OFFICIAL_REPO);
+    assert!(!source["patches"].as_array().unwrap().is_empty(), "{source}");
+    assert!(source["patches"][0].is_string());
     let url = d.body[0]["url"].as_str().unwrap().to_string();
     let (status, headers, bytes) = t.get_raw(&url).await;
     assert_eq!(status, StatusCode::OK);
@@ -588,7 +593,7 @@ async fn needs_the_build_the_bundle_pins() {
     assert!(error.contains("version code 7 (arm64-v8a)"), "{error}");
 
     assert!(
-        supermorph::automation::check(&t.state)
+        supermorphe::automation::check(&t.state)
             .await
             .unwrap()
             .builds_queued
@@ -605,11 +610,11 @@ async fn needs_the_build_the_bundle_pins() {
         .await;
     assert_eq!(up.status, StatusCode::OK, "{:?}", up.body);
     // The correct variant changes the automatic build input even with the same version name.
-    let report = supermorph::automation::check(&t.state).await.unwrap();
+    let report = supermorphe::automation::check(&t.state).await.unwrap();
     assert_eq!(report.builds_queued.len(), 1);
     let b = t.wait_build(report.builds_queued[0], &c).await;
     assert!(
-        supermorph::automation::check(&t.state)
+        supermorphe::automation::check(&t.state)
             .await
             .unwrap()
             .builds_queued
@@ -685,7 +690,7 @@ async fn disabled_source_is_ignored_until_reenabled() {
         200
     );
     assert!(
-        supermorph::automation::check(&t.state)
+        supermorphe::automation::check(&t.state)
             .await
             .unwrap()
             .builds_queued
@@ -716,7 +721,7 @@ async fn new_bundle_with_same_manifest_version_rebuilds_and_rejects_old_draft() 
         "p.mpp",
         common::bundle_with("v1", Some(common::OFFICIAL_SIGNER), next),
     );
-    let report = supermorph::automation::check(&t.state).await.unwrap();
+    let report = supermorphe::automation::check(&t.state).await.unwrap();
     assert_eq!(report.sources_updated.len(), 1);
     assert_eq!(report.builds_queued.len(), 1);
     let b = t.wait_build(report.builds_queued[0], &c).await;
@@ -771,8 +776,14 @@ async fn ambiguous_patch_names_fail_before_running_the_cli() {
 #[ignore = "requires the built web UI, Node and a browser"]
 async fn browser_regressions() {
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
+    let icon = std::fs::read(web.join("../docs/hero.png")).unwrap();
     for width in [1366, 390] {
         let (t, c, _, p) = ready(patches()).await;
+        t.stores
+            .icons
+            .lock()
+            .unwrap()
+            .insert((supermorphe::stores::Store::Play, YOUTUBE.into()), icon.clone());
         let selection = json!({"sources":[{"source_id":1,"bundle_version":"v1","selected":["Hide ads"],"options":{}}]});
         assert_eq!(
             t.call("PUT", "/api/profiles/1/selection", Some(selection), Some(&c))
@@ -796,15 +807,50 @@ async fn browser_regressions() {
             .execute(&t.state.db)
             .await
             .unwrap();
+        // A source to add by hand: for the app here, for others, and for any app; abandoned.
+        let mut offers = vec![yt_patch("Rounded corners", true, json!([]))];
+        for (package, name) in [
+            ("com.example.notes", "Notes"),
+            ("com.example.player", "Player"),
+            ("com.example.maps", "Maps"),
+            ("com.example.mail", "Mail"),
+            ("com.example.camera", "Camera"),
+            ("com.example.clock", "Clock"),
+        ] {
+            let mut patch = yt_patch(&format!("Remove ads from {name}"), true, json!([]));
+            patch["compatiblePackages"][0]["packageName"] = json!(package);
+            patch["compatiblePackages"][0]["name"] = json!(name);
+            offers.push(patch);
+        }
+        offers.push(
+            json!({"name": "Change package name", "description": null, "default": false, "category": null,
+            "compatiblePackages": null, "dependencies": [], "options": []}),
+        );
+        t.github.publish(
+            "example/patches",
+            "v1",
+            false,
+            "p.mpp",
+            common::bundle_with("1.0.0", None, json!(offers)),
+        );
+        t.github.repos.lock().unwrap().insert(
+            "example/patches".into(),
+            supermorphe::github::RepoInfo {
+                description: Some("Patches for everyday apps".into()),
+                stars: 42,
+                archived: true,
+                pushed_at: Some("2024-01-01T00:00:00Z".into()),
+            },
+        );
         let password = format!("{:032x}", rand::random::<u128>());
-        supermorph::auth::reset_admin(&t.state.db, Some("tester"), &password)
+        supermorphe::auth::reset_admin(&t.state.db, Some("tester"), &password)
             .await
             .unwrap();
         let mut state = t.state.clone();
         std::sync::Arc::make_mut(&mut state.config).web_dir = web.join("build");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, supermorph::app::router(state)).await.unwrap() });
+        let server = tokio::spawn(async move { axum::serve(listener, supermorphe::app::router(state)).await.unwrap() });
         let status = tokio::process::Command::new("node")
             .current_dir(&web)
             .arg("tests/ui.mjs")
@@ -857,4 +903,60 @@ async fn warns_about_armv7_only_when_arm64_is_requested() {
     let b = build(&t, &c, profile, Some(chosen)).await;
     assert_eq!(b["status"], "succeeded");
     assert!(b["plan"]["architecture_warning"].is_null());
+}
+
+#[tokio::test]
+async fn a_build_that_becomes_another_app_is_announced() {
+    const RENAMED: &str = "app.morphe.android.youtube";
+    let gms = yt_patch(
+        "GmsCore support",
+        true,
+        json!([option("package-name", "String", json!(RENAMED), None)]),
+    );
+    let (t, c, app, p) = ready(json!([yt_patch("Hide ads", true, json!([])), gms])).await;
+    let upload = async |package: &str, code: i64| {
+        let file = json!({"packageName": YOUTUBE, "versionName": "20.1.0", "versionCode": code,
+            "patchedPackage": package})
+        .to_string();
+        let r = t
+            .upload(&format!("/api/apps/{app}/apks"), "yt.apk", file.as_bytes(), &c)
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    };
+    let path = format!("/api/profiles/{p}/selection");
+    let change = async || t.call("GET", &path, None, Some(&c)).await.body["package_change"].clone();
+    let notice = async || {
+        supermorphe::notifications::reconcile(&t.state).await.unwrap();
+        let feed = t.call("GET", "/api/notifications", None, Some(&c)).await.body;
+        feed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["kind"] == "package" && n["resolved_at"].is_null())
+            .cloned()
+    };
+
+    // Nothing to compare the first build with.
+    assert!(change().await.is_null());
+    upload(RENAMED, 20001001).await;
+    assert_eq!(build(&t, &c, p, None).await["status"], "succeeded");
+    assert!(change().await.is_null());
+    assert!(notice().await.is_none());
+
+    // Without the patch that renames it, it goes back to the original's name.
+    let bundle = t.call("GET", &path, None, Some(&c)).await.body["sources"][0].clone();
+    let save = json!({"sources": [{"source_id": bundle["source_id"], "bundle_version": bundle["bundle_version"],
+        "selected": ["Hide ads"], "options": {}}]});
+    let saved = t.call("PUT", &path, Some(save), Some(&c)).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(change().await, json!({"current": RENAMED, "expected": YOUTUBE}));
+
+    upload(YOUTUBE, 20001002).await;
+    let built = build(&t, &c, p, None).await;
+    assert_eq!(built["status"], "succeeded", "{built}");
+    // Now that is what it installs as, so the next build is no surprise.
+    assert!(change().await.is_null());
+    let n = notice().await.expect("the change is announced");
+    assert!(n["detail"].as_str().unwrap().contains(RENAMED), "{n}");
+    assert!(n["detail"].as_str().unwrap().contains("can't be installed"), "{n}");
 }

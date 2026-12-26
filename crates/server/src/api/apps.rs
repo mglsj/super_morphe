@@ -1,6 +1,8 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::header,
+    response::IntoResponse,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +13,8 @@ use crate::{
     AppState,
     apps::{self, AppUpdate, AppView, AvailablePackage},
     automation,
-    error::ApiResult,
+    error::{ApiError, ApiResult},
+    icons,
     profiles::{self, ProfileView},
     versions::{self, AppVersions},
 };
@@ -107,39 +110,24 @@ pub async fn check_app(
     Ok(Json(versions::list(&state, id).await?))
 }
 
-/// `/api/apps/<id>/icon`: the app's icon, taken from its newest build that has
-/// one. Admin pages show it in place of the colored initial.
+/// `/api/icons/<package>`: the app's icon. Visitors of the downloads page get
+/// it for the apps listed there.
 pub async fn icon(
-    _: AdminSession,
+    admin: Result<AdminSession, ApiError>,
     State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> ApiResult<axum::response::Response> {
-    use axum::{
-        http::{HeaderValue, StatusCode, header},
-        response::IntoResponse,
-    };
-    let key: Option<String> = sqlx::query_scalar(
-        "SELECT b.icon_key FROM build b JOIN profile p ON p.id = b.profile_id
-         WHERE p.app_id = ? AND b.icon_key IS NOT NULL ORDER BY b.id DESC LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?;
-    let key = key.ok_or(crate::error::ApiError::NotFound)?;
-    let bytes = state.storage.get_bytes(&key).await?;
-    let ty = if key.ends_with(".webp") {
-        "image/webp"
-    } else {
-        "image/png"
-    };
+    Path(package): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    if let Err(e) = admin
+        && !icons::is_public(&state, &package).await?
+    {
+        return Err(e);
+    }
+    let icon = icons::get(&state, &package).await?;
     Ok((
-        StatusCode::OK,
         [
-            (header::CONTENT_TYPE, HeaderValue::from_static(ty)),
-            // A newer build may bring a new icon.
-            (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=300")),
+            (header::CONTENT_TYPE, icon.content_type.to_owned()),
+            (header::CACHE_CONTROL, format!("private, max-age={}", icon.max_age)),
         ],
-        bytes,
-    )
-        .into_response())
+        icon.bytes,
+    ))
 }

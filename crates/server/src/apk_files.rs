@@ -1,10 +1,7 @@
 //! Original APKs (or split-APK bundles) of an app: uploaded, or
 //! downloaded from a store. All must carry the app's pinned signer.
 
-use std::{
-    collections::{BTreeSet, HashSet},
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 use anyhow::Context;
 use serde::Serialize;
@@ -19,7 +16,7 @@ use crate::{
     error::{ApiError, ApiResult},
     metadata::compare_versions,
     storage::safe_name,
-    stores::Store,
+    stores::{Store, same_code},
     versions,
 };
 
@@ -160,10 +157,11 @@ pub async fn add(
         .filter(|v| !v.trim().is_empty())
         .ok_or_else(|| ApiError::BadRequest("the APK has no version name".into()))?;
     if let Some((_, Some(code))) = expected_version
-        && info.version_code != Some(code)
+        && !info.version_code.is_some_and(|c| same_code(c, code))
     {
         return Err(ApiError::BadRequest(format!(
-            "{original_name} must have version code {code}"
+            "{original_name} has version code {}, not {code}",
+            info.version_code.map_or("unknown".into(), |c| c.to_string())
         )));
     }
     if let Some((expected, _)) = expected_version.filter(|(e, _)| *e != version) {
@@ -349,13 +347,13 @@ pub(crate) async fn keys_for_app(db: &SqlitePool, app_id: i64) -> Result<Vec<Str
 }
 
 /// The file a build of `version` uses: the newest upload of that version,
-/// or of any version when `version` is `None`. Of several builds of the
-/// version, one with a version code in `wanted` (what the patches pin) wins.
+/// or of any version when `version` is `None`. With version codes in
+/// `wanted` (what the patches pin, best first) only such a build will do.
 pub(crate) async fn pick(
     db: &SqlitePool,
     app_id: i64,
     version: Option<&str>,
-    wanted: &BTreeSet<i64>,
+    wanted: &[i64],
     prefer_arm64: bool,
 ) -> Result<Option<ApkFileView>> {
     let files: Vec<_> = list(db, app_id)
@@ -363,13 +361,17 @@ pub(crate) async fn pick(
         .into_iter()
         .filter(|f| version.is_none_or(|v| f.version == v))
         .collect();
-    let wanted_one = files
-        .iter()
-        .position(|f| f.version_code.is_some_and(|c| wanted.contains(&c)));
-    let index = wanted_one.unwrap_or(0);
-    // Never change versions or bypass a patch pin to get another ABI.
+    if !wanted.is_empty() {
+        let exact = wanted
+            .iter()
+            .find_map(|w| files.iter().find(|f| f.version_code.is_some_and(|c| same_code(c, *w))));
+        // Morphe doesn't turn away an APK whose code it can't tell.
+        return Ok(exact
+            .or_else(|| files.iter().find(|f| f.version_code.is_none()))
+            .cloned());
+    }
+    // Never change versions to get another ABI.
     if prefer_arm64
-        && wanted.is_empty()
         && let Some(first) = files.first()
         && armv7_without_arm64(&first.architectures)
         && let Some(arm64) = files
@@ -378,7 +380,7 @@ pub(crate) async fn pick(
     {
         return Ok(Some(arm64.clone()));
     }
-    Ok(files.into_iter().nth(index))
+    Ok(files.into_iter().next())
 }
 
 #[cfg(test)]

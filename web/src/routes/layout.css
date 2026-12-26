@@ -14,8 +14,8 @@
 	--card-foreground: oklch(0.141 0.005 285.823);
 	--popover: oklch(1 0 0);
 	--popover-foreground: oklch(0.141 0.005 285.823);
-	--primary: oklch(0.21 0.006 285.885);
-	--primary-foreground: oklch(0.985 0 0);
+	--primary: oklch(0.5 0.092 205);
+	--primary-foreground: oklch(0.99 0.005 205);
 	--secondary: oklch(0.967 0.001 286.375);
 	--secondary-foreground: oklch(0.21 0.006 285.885);
 	--muted: oklch(0.967 0.001 286.375);
@@ -28,12 +28,19 @@
 	--success: oklch(0.596 0.145 163.225);
 	--info: oklch(0.588 0.158 241.966);
 	--info-foreground: oklch(0.985 0 0);
+	/* One colour per part of the app, so a glance says where you are. */
+	--hue-home: oklch(0.52 0.18 262);
+	--hue-apps: oklch(0.5 0.092 205);
+	--hue-sources: oklch(0.57 0.16 45);
+	--hue-builds: oklch(0.51 0.18 318);
+	--hue-downloads: oklch(0.52 0.13 148);
+	--hue-settings: oklch(0.5 0.045 258);
 	--border: oklch(0.92 0.004 286.32);
 	--input: oklch(0.92 0.004 286.32);
-	--ring: oklch(0.705 0.015 286.067);
+	--ring: oklch(0.6 0.1 205);
 	--sidebar: oklch(0.985 0 0);
 	--sidebar-foreground: oklch(0.141 0.005 285.823);
-	--sidebar-primary: oklch(0.21 0.006 285.885);
+	--sidebar-primary: oklch(0.5 0.092 205);
 	--sidebar-primary-foreground: oklch(0.985 0 0);
 	--sidebar-accent: oklch(0.967 0.001 286.375);
 	--sidebar-accent-foreground: oklch(0.21 0.006 285.885);
@@ -48,8 +55,8 @@
 	--card-foreground: oklch(0.985 0 0);
 	--popover: oklch(0.21 0.006 285.885);
 	--popover-foreground: oklch(0.985 0 0);
-	--primary: oklch(0.92 0.004 286.32);
-	--primary-foreground: oklch(0.21 0.006 285.885);
+	--primary: oklch(0.79 0.112 200);
+	--primary-foreground: oklch(0.2 0.03 205);
 	--secondary: oklch(0.274 0.006 286.033);
 	--secondary-foreground: oklch(0.985 0 0);
 	--muted: oklch(0.274 0.006 286.033);
@@ -61,13 +68,19 @@
 	--success: oklch(0.765 0.177 163.223);
 	--info: oklch(0.746 0.16 232.661);
 	--info-foreground: oklch(0.205 0 0);
+	--hue-home: oklch(0.74 0.13 262);
+	--hue-apps: oklch(0.79 0.112 200);
+	--hue-sources: oklch(0.78 0.135 55);
+	--hue-builds: oklch(0.76 0.14 318);
+	--hue-downloads: oklch(0.79 0.14 150);
+	--hue-settings: oklch(0.76 0.045 258);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
-	--ring: oklch(0.552 0.016 285.938);
+	--ring: oklch(0.62 0.1 200);
 	--sidebar: oklch(0.21 0.006 285.885);
 	--sidebar-foreground: oklch(0.985 0 0);
-	--sidebar-primary: oklch(0.488 0.243 264.376);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
+	--sidebar-primary: oklch(0.79 0.112 200);
+	--sidebar-primary-foreground: oklch(0.2 0.03 205);
 	--sidebar-accent: oklch(0.274 0.006 286.033);
 	--sidebar-accent-foreground: oklch(0.985 0 0);
 	--sidebar-border: oklch(1 0 0 / 10%);
@@ -99,6 +112,7 @@
 	--color-success: var(--success);
 	--color-info: var(--info);
 	--color-info-foreground: var(--info-foreground);
+	--color-section: var(--section);
 	--color-border: var(--border);
 	--color-input: var(--input);
 	--color-ring: var(--ring);
@@ -130,5 +144,167 @@
 	}
 	body {
 		@apply bg-background text-foreground font-sans antialiased;
+	}
+}
+
+@layer base {
+	:root,
+	[data-section='home'] {
+		--section: var(--hue-home);
+	}
+	[data-section='apps'] {
+		--section: var(--hue-apps);
+	}
+	[data-section='sources'] {
+		--section: var(--hue-sources);
+	}
+	[data-section='builds'] {
+		--section: var(--hue-builds);
+	}
+	[data-section='downloads'] {
+		--section: var(--hue-downloads);
+	}
+	[data-section='failed'] {
+		--section: var(--destructive);
+	}
+	[data-section='settings'] {
+		--section: var(--hue-settings);
+	}
+
+	/* Disclosures: native <details>, with the height animated where the browser can. */
+	.disclosure {
+		interpolate-size: allow-keywords;
+	}
+	.disclosure > summary {
+		list-style: none;
+	}
+	.disclosure > summary::-webkit-details-marker {
+		display: none;
+	}
+	.disclosure > summary .disclosure-chevron {
+		transition: rotate 200ms ease-out;
+	}
+	.disclosure[open] > summary .disclosure-chevron {
+		rotate: 180deg;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.disclosure::details-content {
+			block-size: 0;
+			overflow: clip;
+			transition:
+				block-size 220ms ease-out,
+				content-visibility 220ms allow-discrete;
+		}
+		.disclosure[open]::details-content {
+			block-size: auto;
+		}
+	}
+}
+
+/*
+ * Icons act out what their control does, once, when it is pointed at or
+ * focused: the hammer strikes, the download drops. Lucide names each icon in
+ * its class, so this covers every link, button and menu item.
+ */
+@media (prefers-reduced-motion: no-preference) {
+	:is(a, button, summary, [role='menuitem'], .icon-host):is(:hover, :focus-visible) {
+		.lucide-hammer {
+			animation: icon-strike 520ms ease-in-out;
+			transform-origin: 15% 85%;
+		}
+		:is(.lucide-bell, .lucide-key-round, .lucide-plug) {
+			animation: icon-ring 560ms ease-in-out;
+			transform-origin: 50% 10%;
+		}
+		:is(.lucide-download, .lucide-circle-arrow-down) {
+			animation: icon-drop 440ms ease-in-out;
+		}
+		:is(.lucide-upload, .lucide-circle-arrow-up) {
+			animation: icon-lift 440ms ease-in-out;
+		}
+		:is(.lucide-settings, .lucide-refresh-cw:not(.animate-spin)) {
+			animation: icon-turn 600ms ease-in-out;
+		}
+		:is(.lucide-plus, .lucide-x) {
+			animation: icon-quarter 260ms ease-out;
+		}
+		:is(.lucide-smartphone, .lucide-trash-2, .lucide-cpu) {
+			animation: icon-buzz 380ms ease-in-out;
+		}
+		:is(.lucide-package, .lucide-package-open, .lucide-layers, .lucide-layout-dashboard, .lucide-list-checks, .lucide-qr-code, .lucide-store, .lucide-database-backup, .lucide-calendar-clock, .lucide-sliders-horizontal, .lucide-blocks, .lucide-file-box) {
+			animation: icon-pop 360ms ease-out;
+		}
+		:is(.lucide-external-link, .lucide-arrow-up-right) {
+			animation: icon-leave 320ms ease-in-out;
+		}
+	}
+}
+@keyframes icon-strike {
+	35% {
+		rotate: 22deg;
+	}
+	60% {
+		rotate: -16deg;
+	}
+	78% {
+		rotate: 5deg;
+	}
+}
+@keyframes icon-ring {
+	20% {
+		rotate: 14deg;
+	}
+	45% {
+		rotate: -11deg;
+	}
+	70% {
+		rotate: 6deg;
+	}
+}
+@keyframes icon-drop {
+	40% {
+		translate: 0 3px;
+	}
+	70% {
+		translate: 0 -1px;
+	}
+}
+@keyframes icon-lift {
+	40% {
+		translate: 0 -3px;
+	}
+	70% {
+		translate: 0 1px;
+	}
+}
+@keyframes icon-turn {
+	to {
+		rotate: 180deg;
+	}
+}
+@keyframes icon-quarter {
+	to {
+		rotate: 90deg;
+	}
+}
+@keyframes icon-buzz {
+	25% {
+		rotate: -9deg;
+	}
+	50% {
+		rotate: 9deg;
+	}
+	75% {
+		rotate: -5deg;
+	}
+}
+@keyframes icon-pop {
+	45% {
+		scale: 1.18;
+	}
+}
+@keyframes icon-leave {
+	50% {
+		translate: 2px -2px;
 	}
 }

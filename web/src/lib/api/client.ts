@@ -31,10 +31,13 @@ import type { RepoSettings } from './gen/RepoSettings.js';
 import type { SelectionUpdate } from './gen/SelectionUpdate.js';
 import type { SettingsView } from './gen/SettingsView.js';
 import type { SetupStatus } from './gen/SetupStatus.js';
+import type { SourceAppsUpdate } from './gen/SourceAppsUpdate.js';
+import type { SourceDetails } from './gen/SourceDetails.js';
+import type { SourceForApp } from './gen/SourceForApp.js';
 import type { SourceUpdate } from './gen/SourceUpdate.js';
 import type { SourceView } from './gen/SourceView.js';
 
-/** Error returned by the SuperMorph API (`{"error": "..."}`). */
+/** Error returned by the SuperMorphe API (`{"error": "..."}`). */
 export class ApiError extends Error {
 	constructor(
 		public status: number,
@@ -47,7 +50,7 @@ export class ApiError extends Error {
 type Fetch = typeof fetch;
 
 /** Header every non-GET request needs (the server's CSRF guard). */
-const CSRF_HEADER = 'x-supermorph-csrf';
+const CSRF_HEADER = 'x-supermorphe-csrf';
 
 /** The error for a failed response with body `data`. */
 const failure = (status: number, statusText: string, data: { error?: string } | null) =>
@@ -84,7 +87,7 @@ export type Preferences = { retention: number; successes: boolean; updates: bool
 export type Feed = { unread: number; more: boolean; items: Notice[]; preferences: Preferences };
 export type AgentSettings = {
 	enabled: boolean; scopes: string[]; endpoint: string | null;
-	credentials: { id: number; name: string; scopes: string; expires_at: number; last_used: number | null; revoked_at: number | null }[];
+	credentials: { id: number; name: string; scopes: string; expires_at: number | null; last_used: number | null; revoked_at: number | null }[];
 	audit: { actor: string; tool: string; target: number | null; result: string; created_at: number }[];
 };
 
@@ -97,7 +100,8 @@ export const api = (fetchFn: Fetch = fetch) => ({
 	savePreferences: (p: Preferences) => request<Preferences>(fetchFn, 'PUT', '/notifications/preferences', p),
 	agents: () => request<AgentSettings>(fetchFn, 'GET', '/agents'),
 	enableAgents: (enabled: boolean) => request<{enabled: boolean}>(fetchFn, 'PUT', '/agents', {enabled}),
-	createAgent: (name: string, days: number, scopes: string[]) =>
+	/** `days` null: never expires. */
+	createAgent: (name: string, days: number | null, scopes: string[]) =>
 		request<{token: string}>(fetchFn, 'POST', '/agents', {name, days, scopes}),
 	revokeAgent: (id: number) => request<OkResponse>(fetchFn, 'DELETE', '/agents/' + id),
 	setupStatus: () => request<SetupStatus>(fetchFn, 'GET', '/setup/status'),
@@ -113,11 +117,17 @@ export const api = (fetchFn: Fetch = fetch) => ({
 	deleteSource: (id: number) => request<OkResponse>(fetchFn, 'DELETE', `/sources/${id}`),
 	refreshSource: (id: number) => request<SourceView>(fetchFn, 'POST', `/sources/${id}/refresh`),
 	applySourceUpdate: (id: number) => request<SourceView>(fetchFn, 'POST', `/sources/${id}/apply-update`),
+	/** What a source is and which apps it has patches for. */
+	sourceDetails: (id: number) => request<SourceDetails>(fetchFn, 'GET', `/sources/${id}/details`),
+	setSourceApps: (id: number, u: SourceAppsUpdate) =>
+		request<SourceDetails>(fetchFn, 'PUT', `/sources/${id}/apps`, u),
 	bundle: (id: number) => request<BundleView>(fetchFn, 'GET', `/sources/${id}/bundle`),
 
 	apps: () => request<AppView[]>(fetchFn, 'GET', '/apps'),
 	availableApps: () => request<AvailablePackage[]>(fetchFn, 'GET', '/apps/available'),
 	app: (id: number) => request<AppView>(fetchFn, 'GET', `/apps/${id}`),
+	/** The enabled sources, the most useful to the app first. */
+	appSources: (id: number) => request<SourceForApp[]>(fetchFn, 'GET', `/apps/${id}/sources`),
 	createApp: (a: NewApp) => request<AppView>(fetchFn, 'POST', '/apps', a),
 	updateApp: (id: number, u: AppUpdate) => request<AppView>(fetchFn, 'PATCH', `/apps/${id}`, u),
 	clearSigner: (id: number) => request<AppView>(fetchFn, 'DELETE', `/apps/${id}/signer`),

@@ -97,9 +97,9 @@ pub struct Signing {
 impl Signing {
     /// The helper's environment for these passwords.
     fn env(&self) -> Vec<(&'static str, &str)> {
-        let mut env = vec![("SUPERMORPH_KEYSTORE_PASSWORD", self.password.as_str())];
+        let mut env = vec![("SUPERMORPHE_KEYSTORE_PASSWORD", self.password.as_str())];
         if let Some(k) = &self.key_password {
-            env.push(("SUPERMORPH_KEY_PASSWORD", k.as_str()));
+            env.push(("SUPERMORPHE_KEY_PASSWORD", k.as_str()));
         }
         env
     }
@@ -482,7 +482,7 @@ impl JavaPatchTool {
         let mut cmd = tokio::process::Command::new(&self.java);
         cmd.arg("-cp")
             .arg(classpath)
-            .arg("app.supermorph.helper.Main")
+            .arg("app.supermorphe.helper.Main")
             .args(args);
         for (k, v) in env {
             cmd.env(k, v);
@@ -533,7 +533,7 @@ impl PatchTool for JavaPatchTool {
     async fn new_keystore(&self, path: &Path, alias: &str, password: &str) -> anyhow::Result<NewKeystore> {
         self.helper(
             &["new-keystore".as_ref(), path.as_os_str(), alias.as_ref()],
-            &[("SUPERMORPH_KEYSTORE_PASSWORD", password)],
+            &[("SUPERMORPHE_KEYSTORE_PASSWORD", password)],
         )
         .await
         .context("creating the signing keystore failed")

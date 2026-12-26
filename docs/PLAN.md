@@ -1,4 +1,4 @@
-# SuperMorph — Plan
+# SuperMorphe — Plan
 
 A self-hosted server that downloads Android APKs, patches them with [Morphe](https://github.com/MorpheApp), and serves the results to devices on the local network. It replaces [AutoMorph](https://github.com/holjab/AutoMorph) with authentication, a full patch selector modelled on the Morphe Android manager, reliable version targeting, and a cleaner UI.
 
@@ -12,13 +12,13 @@ A self-hosted server that downloads Android APKs, patches them with [Morphe](htt
 - **Downloads are public on the LAN** (hosted locally only): web download page, F-Droid repo, Obtainium feed — no auth.
 - Admin auth: argon2 password hash, HttpOnly session cookie, CSRF protection.
 - Bootstrap: first-run setup wizard **or** `ADMIN_USERNAME` + `ADMIN_PASSWORD` / `ADMIN_PASSWORD_FILE` — applied **only when no admin exists**; ignored afterwards.
-- CLI: `supermorph reset-admin` for lockout recovery.
+- CLI: `supermorphe reset-admin` for lockout recovery.
 
 ## 2. Architecture
 
 ```
 ┌──────────────── Docker image ────────────────┐
-│  supermorph (Rust, axum)                     │
+│  supermorphe (Rust, axum)                     │
 │   ├─ /api/*        JSON REST (admin)         │
 │   ├─ /api/events   SSE (job status, logs)    │
 │   ├─ /repo/*       F-Droid repo (signed)     │
@@ -54,7 +54,7 @@ TS API types are generated from Rust (`ts-rs` or `specta`).
 - JVM: per-job timeout + configurable `-Xmx` (low-memory friendly), set on the Settings page (setting `builds`: `java_memory`, `timeout_minutes`, `keep_builds`); `JAVA_MEMORY` (default `2g`) and `BUILD_TIMEOUT_MINUTES` (default 30) are the defaults until changed there.
 - **Java vendor:** use an OpenJDK build (Temurin in the image). Oracle JDK refuses the unsigned BouncyCastle provider shaded into the desktop jar, so signing fails with "JCE cannot authenticate the provider BC"; the build error says so.
 - **Options file (verified, step 4):** each build writes one entry covering all its bundles (with a single entry the CLI uses it whatever bundles are passed) listing every patch: `{"enabled": true, "options": {…all values…}}` for applied ones, `{"enabled": false, "options": {…defaults…}}` for the rest (without options the CLI warns the file is out of date). Patches are keyed by name, so same-named patches in two sources of one profile collide. Uploaded files are passed as local paths; Folder options get their zip unpacked into a directory.
-- **Helper commands:** `dump <bundle>` (metadata), `inspect <apk>` (package, version, ABIs via Morphe's `ApkInspector`; accepts .apk/.apkm/.xapk/.apks), `new-keystore <out> <alias>` (password from `SUPERMORPH_KEYSTORE_PASSWORD`; written by Morphe's own `ApkSigner`, so the CLI can read it), `finish` and `sign-jar` (§10), `check-keystore <keystore> <alias|->` (opens an uploaded PKCS12/JKS/BKS keystore and signs and verifies a test message with its key). Keys with their own password get it from `SUPERMORPH_KEY_PASSWORD`.
+- **Helper commands:** `dump <bundle>` (metadata), `inspect <apk>` (package, version, ABIs via Morphe's `ApkInspector`; accepts .apk/.apkm/.xapk/.apks), `new-keystore <out> <alias>` (password from `SUPERMORPHE_KEYSTORE_PASSWORD`; written by Morphe's own `ApkSigner`, so the CLI can read it), `finish` and `sign-jar` (§10), `check-keystore <keystore> <alias|->` (opens an uploaded PKCS12/JKS/BKS keystore and signs and verifies a test message with its key). Keys with their own password get it from `SUPERMORPHE_KEY_PASSWORD`.
 - morphe-desktop keeps a `morphe-data` folder next to its jar (in `DATA_DIR/tools`); builds don't depend on it.
 
 ## 4. Patch sources

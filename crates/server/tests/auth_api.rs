@@ -5,7 +5,7 @@ mod common;
 use axum::http::StatusCode;
 use common::spawn;
 use serde_json::json;
-use supermorph::auth;
+use supermorphe::auth;
 
 #[tokio::test]
 async fn healthz_is_ok() {

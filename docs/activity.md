@@ -12,17 +12,17 @@ The server reevaluates missing APKs, new patches, compatible versions, signing k
 
 ## Connect an MCP client
 
-1. Sign in to SuperMorph. Open **Settings → Agent access** and enable MCP. It starts disabled.
-2. Create a named token with an expiration date. Start with read access. Copy it to the client’s secret store before closing the dialog.
+1. Sign in to SuperMorphe. Open **Settings → Access for AI agents** and enable MCP. It starts disabled.
+2. Create a named token with an expiration date, or tick **Never expires** for one that works until you revoke it. Start with read access. Copy it to the client’s secret store before closing the dialog.
 3. Use the server’s `/mcp` URL with Streamable HTTP and an `Authorization: Bearer <token>` header. The Vite dev UI uses the Rust server at `http://127.0.0.1:8080/mcp`. Run clients locally or through a trusted HTTPS reverse proxy.
 4. List tools and try `get_server_status` or `list_notifications`. Check **Refresh activity** to review the last 50 tool calls. Revoke the token when finished.
 
 Example [Codex MCP configuration](https://developers.openai.com/codex/mcp/) with the token supplied through the environment of the client process
 
 ```toml
-[mcp_servers.supermorph]
+[mcp_servers.supermorphe]
 url = "http://127.0.0.1:8080/mcp"
-bearer_token_env_var = "SUPERMORPH_MCP_TOKEN"
+bearer_token_env_var = "SUPERMORPHE_MCP_TOKEN"
 ```
 
 | Permission | Tools |
@@ -43,7 +43,7 @@ The server accepts stateless JSON responses over HTTP POST and negotiates MCP re
 
 Bind the backend to loopback or a private proxy network. In Docker, publish only to loopback for local use, for example `127.0.0.1:8080:8080`. For remote access terminate TLS at a trusted proxy, preserve the public Host and Authorization headers, restrict direct access to the backend and set `BASE_URL` to the public HTTPS origin. Never place tokens in URLs. Host checks alone cannot enforce transport encryption.
 
-For clients using [MCP authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization), configure an external OAuth authorization server supporting authorization code with PKCE, resource indicators and authenticated token introspection. Register clients with that provider. Supply the following environment variables to SuperMorph via your deployment's secret manager.
+For clients using [MCP authorization](https://modelcontextprotocol.io/specification/latest/basic/authorization), configure an external OAuth authorization server supporting authorization code with PKCE, resource indicators and authenticated token introspection. Register clients with that provider. Supply the following environment variables to SuperMorphe via your deployment's secret manager.
 
 | Variable | Purpose |
 | --- | --- |
@@ -52,4 +52,4 @@ For clients using [MCP authorization](https://modelcontextprotocol.io/specificat
 | `MCP_OAUTH_INTROSPECTION_URL` | HTTPS introspection endpoint |
 | `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CLIENT_SECRET` | HTTP Basic credentials for introspection |
 
-The server advertises protected resource metadata at `/.well-known/oauth-protected-resource/mcp`. Configure the provider to issue tokens for the full `BASE_URL/mcp` audience and the scope names above. Introspection must return `active`, `iss`, `aud`, `exp`, `client_id` and a space-delimited `scope`. Revoke OAuth tokens at the provider. The `sm_` prefix is reserved for SuperMorph-issued tokens.
+The server advertises protected resource metadata at `/.well-known/oauth-protected-resource/mcp`. Configure the provider to issue tokens for the full `BASE_URL/mcp` audience and the scope names above. Introspection must return `active`, `iss`, `aud`, `exp`, `client_id` and a space-delimited `scope`. Revoke OAuth tokens at the provider. The `sm_` prefix is reserved for SuperMorphe-issued tokens.

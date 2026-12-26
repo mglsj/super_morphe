@@ -22,7 +22,7 @@
 
 <Card.Root>
 	<Card.Header>
-		<Card.Title class="text-xl">SuperMorph</Card.Title>
+		<Card.Title class="text-xl">SuperMorphe</Card.Title>
 		<Card.Description>Sign in to manage your patched apps.</Card.Description>
 	</Card.Header>
 	<Card.Content>

@@ -10,7 +10,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>SuperMorph</title>
+	<title>SuperMorphe</title>
 </svelte:head>
 
 <ModeWatcher />

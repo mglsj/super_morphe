@@ -20,7 +20,7 @@ type Result<T> = ApiResult<T>;
 
 const DUPLICATE_NAME: &str = "this app already has a profile with that name";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum Abi {
     #[serde(rename = "arm64-v8a")]
@@ -35,6 +35,15 @@ pub enum Abi {
 
 impl Abi {
     pub const ALL: [Abi; 4] = [Abi::Arm64V8a, Abi::ArmeabiV7a, Abi::X86_64, Abi::X86];
+
+    /// From the name bundles use in version code pins (`ARM64_V8A`).
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| {
+            a.as_str()
+                .replace('-', "_")
+                .eq_ignore_ascii_case(&key.replace('-', "_"))
+        })
+    }
 
     /// The name Android and morphe-desktop use.
     pub fn as_str(self) -> &'static str {

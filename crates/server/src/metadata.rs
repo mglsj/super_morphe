@@ -165,16 +165,24 @@ pub struct ImageSize {
 }
 
 impl PatchInfo {
+    /// Made for any app: names no packages, or lists an entry without one.
     pub fn is_universal(&self) -> bool {
-        self.compatible_packages.is_none()
+        self.compatible_packages
+            .as_ref()
+            .is_none_or(|pkgs| pkgs.iter().any(|p| p.package_name.is_none()))
+    }
+
+    /// Made for `package` by name.
+    pub fn names(&self, package: &str) -> bool {
+        self.compatible_packages
+            .iter()
+            .flatten()
+            .any(|p| p.package_name.as_deref() == Some(package))
     }
 
     /// Universal patches apply to every package.
     pub fn applies_to(&self, package: &str) -> bool {
-        match &self.compatible_packages {
-            None => true,
-            Some(pkgs) => pkgs.iter().any(|p| p.package_name.as_deref() == Some(package)),
-        }
+        self.is_universal() || self.names(package)
     }
 }
 

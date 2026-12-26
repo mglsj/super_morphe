@@ -91,9 +91,9 @@
 	}
 </script>
 
-<Card.Root>
+<Card.Root class="rounded-none ring-0">
 	<Card.Header>
-		<Card.Title>APK source</Card.Title>
+		<Card.Title>Get it from</Card.Title>
 		<Card.Description>
 			Where builds get the original app. A stored APK of the right version is always used first; downloads are
 			kept with the uploads.

@@ -1,9 +1,9 @@
 use clap::{Parser, Subcommand};
-use supermorph::{AppState, Config, app, auth, config::admin_bootstrap_from_env};
+use supermorphe::{AppState, Config, app, auth, config::admin_bootstrap_from_env};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "supermorph", version, about = "Self-hosted Morphe patching server")]
+#[command(name = "supermorphe", version, about = "Self-hosted Morphe patching server")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -18,9 +18,9 @@ enum Command {
         /// New username. Omit to keep the current one.
         #[arg(long)]
         username: Option<String>,
-        /// New password. Prefer the SUPERMORPH_NEW_PASSWORD env var so it
+        /// New password. Prefer the SUPERMORPHE_NEW_PASSWORD env var so it
         /// stays out of shell history and the process list.
-        #[arg(long, env = "SUPERMORPH_NEW_PASSWORD", hide_env_values = true)]
+        #[arg(long, env = "SUPERMORPHE_NEW_PASSWORD", hide_env_values = true)]
         password: String,
     },
 }
@@ -28,7 +28,9 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "supermorph=info,tower_http=info".into()))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| "supermorphe=info,tower_http=info".into()),
+        )
         .init();
 
     let cli = Cli::parse();

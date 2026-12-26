@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use common::{TestApp, YOUTUBE, apk, spawn, yt_patch};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use supermorph::morphe::DESKTOP_REPO;
+use supermorphe::{morphe::DESKTOP_REPO, stores::Store};
 
 /// Logged-in app with a pinned official bundle, YouTube added and 20.1.0
 /// uploaded.
@@ -78,7 +78,7 @@ async fn secrets_are_stored_encrypted() {
         .unwrap();
     assert!(!play.contains("aas-token"), "{play}");
     // The stores get the decrypted token (the fake checks it).
-    let account = supermorph::settings::play_account(&t.state.db, &t.state.secrets)
+    let account = supermorphe::settings::play_account(&t.state.db, &t.state.secrets)
         .await
         .unwrap()
         .unwrap();
@@ -95,7 +95,7 @@ async fn plain_secrets_from_before_are_encrypted_at_start() {
     .execute(&t.state.db)
     .await
     .unwrap();
-    supermorph::secrets::encrypt_stored(&t.state.db, &t.state.secrets)
+    supermorphe::secrets::encrypt_stored(&t.state.db, &t.state.secrets)
         .await
         .unwrap();
     let password: String = sqlx::query_scalar("SELECT password FROM keystore")
@@ -104,7 +104,7 @@ async fn plain_secrets_from_before_are_encrypted_at_start() {
         .unwrap();
     assert_eq!(t.state.secrets.decrypt(&password).unwrap(), "plain-pw");
     // Running it again leaves it alone.
-    supermorph::secrets::encrypt_stored(&t.state.db, &t.state.secrets)
+    supermorphe::secrets::encrypt_stored(&t.state.db, &t.state.secrets)
         .await
         .unwrap();
     let again: String = sqlx::query_scalar("SELECT password FROM keystore")
@@ -248,7 +248,7 @@ async fn a_keystore_can_be_uploaded_and_exported() {
         headers[axum::http::header::CONTENT_DISPOSITION]
             .to_str()
             .unwrap()
-            .contains("supermorph-apk.keystore")
+            .contains("supermorphe-apk.keystore")
     );
     let s = t.call("GET", "/api/keystore/apk/secret", None, Some(c)).await;
     assert_eq!(
@@ -369,7 +369,7 @@ async fn a_backup_restores_on_a_new_server() {
         "it came from a backup: {:?}",
         k.body
     );
-    let account = supermorph::settings::play_account(&n.state.db, &n.state.secrets)
+    let account = supermorphe::settings::play_account(&n.state.db, &n.state.secrets)
         .await
         .unwrap()
         .unwrap();
@@ -511,23 +511,89 @@ async fn version_codes_stay_above_deleted_builds() {
 }
 
 #[tokio::test]
-async fn admin_pages_get_the_app_icon_from_a_build() {
-    let (t, c, app, profile) = ready().await;
-    let r = t.call("GET", &format!("/api/apps/{app}"), None, Some(&c)).await;
-    assert_eq!(r.body["has_icon"], false);
-    let (status, ..) = t.get_raw_as(&format!("/api/apps/{app}/icon"), &c).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+async fn apps_show_their_google_play_icon() {
+    const PLAY: &[u8] = b"\x89PNG play";
+    let (t, c, _, profile) = ready().await;
+    let path = format!("/api/icons/{YOUTUBE}");
+    let asked = || t.stores.icon_requests.lock().unwrap().len();
+    let due = || async {
+        sqlx::query("UPDATE store_icon SET check_at = 0")
+            .execute(&t.state.db)
+            .await
+            .unwrap();
+    };
 
+    // Not to be had yet: the page shows a letter, and Play isn't asked each time.
+    t.stores.broken.lock().unwrap().push(Store::Play);
+    assert_eq!(t.get_raw_as(&path, &c).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.get_raw_as(&path, &c).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(asked(), 1);
+    // The newest build's own icon will do.
     build(&t, &c, profile).await;
-    let r = t.call("GET", "/api/apps", None, Some(&c)).await;
-    assert_eq!(r.body[0]["has_icon"], true);
-    let (status, headers, got) = t.get_raw_as(&format!("/api/apps/{app}/icon"), &c).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers[axum::http::header::CONTENT_TYPE], "image/png");
-    assert_eq!(got, format!("icon:{YOUTUBE}").into_bytes());
-    // Admin only, unlike the repo's copy.
-    let (status, ..) = t.get_raw(&format!("/api/apps/{app}/icon")).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, got) = t.get_raw_as(&path, &c).await;
+    assert_eq!((status, got), (StatusCode::OK, format!("icon:{YOUTUBE}").into_bytes()));
+
+    t.stores.broken.lock().unwrap().clear();
+    t.stores
+        .icons
+        .lock()
+        .unwrap()
+        .insert((Store::Play, YOUTUBE.into()), PLAY.into());
+    due().await;
+    let (status, headers, got) = t.get_raw_as(&path, &c).await;
+    assert_eq!((status, got), (StatusCode::OK, PLAY.to_vec()));
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(asked(), 2);
+    t.get_raw_as(&path, &c).await;
+    assert_eq!(asked(), 2);
+    // A failed refresh keeps it.
+    t.stores.broken.lock().unwrap().push(Store::Play);
+    due().await;
+    for _ in 0..2 {
+        assert_eq!(t.get_raw_as(&path, &c).await.2, PLAY);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert_eq!(asked(), 3);
+
+    // Visitors see icons of listed downloads, and can't ask for others.
+    assert_eq!(t.get_raw(&path).await.0, StatusCode::OK);
+    assert_eq!(t.get_raw("/api/icons/com.other.app").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        t.get_raw_as("/api/icons/not-a-package", &c).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(asked(), 3);
+}
+
+#[tokio::test]
+async fn apkpure_has_the_icons_google_play_lacks() {
+    const PURE: &[u8] = b"\x89PNG pure";
+    let (t, c, ..) = ready().await;
+    let set = |store, package: &str, icon: &[u8]| {
+        let mut icons = t.stores.icons.lock().unwrap();
+        icons.insert((store, package.into()), icon.into());
+    };
+    let get = async |package: &str| {
+        let (status, _, body) = t.get_raw_as(&format!("/api/icons/{package}"), &c).await;
+        (status == StatusCode::OK).then_some(body)
+    };
+
+    // Google Play's comes first, and then APKPure isn't asked.
+    set(Store::Play, YOUTUBE, b"\x89PNG play");
+    set(Store::Apkpure, YOUTUBE, PURE);
+    assert_eq!(get(YOUTUBE).await.unwrap(), b"\x89PNG play");
+    let asked = || t.stores.icon_requests.lock().unwrap().clone();
+    assert_eq!(asked(), [(Store::Play, YOUTUBE.to_string())]);
+
+    set(Store::Apkpure, "org.off.play", PURE);
+    assert_eq!(get("org.off.play").await.unwrap(), PURE);
+    assert_eq!(get("org.off.play").await.unwrap(), PURE);
+    assert_eq!(asked().len(), 3);
+
+    // Neither has it: remembered, so they aren't asked on every page.
+    assert!(get("org.no.where").await.is_none());
+    assert!(get("org.no.where").await.is_none());
+    assert_eq!(asked().len(), 5);
 }
 
 #[tokio::test]
@@ -638,8 +704,8 @@ async fn patch_paths_survive_changing_to_the_build_directory() {
     let t = spawn().await;
     let dir = tempfile::tempdir_in(".").unwrap();
     let relative = std::path::PathBuf::from(dir.path().file_name().unwrap());
-    let config = supermorph::Config::for_data_dir(relative.clone());
-    let state = supermorph::AppState::init_with(config, t.state.services.clone())
+    let config = supermorphe::Config::for_data_dir(relative.clone());
+    let state = supermorphe::AppState::init_with(config, t.state.services.clone())
         .await
         .unwrap();
     let jar = relative.join("tools").join("desktop.jar");

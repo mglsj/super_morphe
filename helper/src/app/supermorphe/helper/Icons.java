@@ -1,4 +1,4 @@
-package app.supermorph.helper;
+package app.supermorphe.helper;
 
 import com.reandroid.arsc.chunk.TableBlock;
 import com.reandroid.arsc.chunk.xml.AndroidManifestBlock;

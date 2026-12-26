@@ -9,7 +9,7 @@ use super::AdminSession;
 use crate::{
     AppState,
     error::ApiResult,
-    sources::{self, BundleView, SourceUpdate, SourceView},
+    sources::{self, BundleView, SourceAppsUpdate, SourceDetails, SourceForApp, SourceUpdate, SourceView},
 };
 
 #[derive(Deserialize, TS)]
@@ -87,4 +87,31 @@ pub async fn bundle(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<BundleView>> {
     Ok(Json(sources::bundle_view(&state.db, id).await?))
+}
+
+/// The source with what it offers, for choosing its apps.
+pub async fn details(
+    _: AdminSession,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<SourceDetails>> {
+    Ok(Json(sources::details(&state.db, id).await?))
+}
+
+pub async fn choose_apps(
+    _: AdminSession,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<SourceAppsUpdate>,
+) -> ApiResult<Json<SourceDetails>> {
+    Ok(Json(sources::choose_apps(&state, id, body).await?))
+}
+
+/// The enabled sources ranked by what they have for the app.
+pub async fn for_app(
+    _: AdminSession,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<SourceForApp>>> {
+    Ok(Json(sources::for_app(&state, id).await?))
 }

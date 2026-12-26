@@ -4,7 +4,7 @@
     {
       "name": "server",
       "runtimeExecutable": "cargo",
-      "runtimeArgs": ["run", "-p", "supermorph"],
+      "runtimeArgs": ["run", "-p", "supermorphe"],
       "port": 8080
     },
     {

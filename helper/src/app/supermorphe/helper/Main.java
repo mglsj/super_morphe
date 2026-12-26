@@ -1,4 +1,4 @@
-package app.supermorph.helper;
+package app.supermorphe.helper;
 
 import app.morphe.engine.apk.ApkInspectionResult;
 import app.morphe.engine.apk.ApkInspector;
@@ -57,13 +57,13 @@ import java.util.Set;
  * the answers always come from the patcher that builds.
  *
  * <pre>
- * java -cp morphe-desktop-all.jar:supermorph-helper.jar app.supermorph.helper.Main dump patches.mpp
- * java -cp morphe-desktop-all.jar:supermorph-helper.jar app.supermorph.helper.Main inspect app.apk
- * SUPERMORPH_KEYSTORE_PASSWORD=… java -cp … app.supermorph.helper.Main new-keystore out.keystore Alias
- * SUPERMORPH_KEYSTORE_PASSWORD=… java -cp … app.supermorph.helper.Main finish unsigned.apk out.apk <versionCode|keep> app.keystore Alias
- * SUPERMORPH_KEYSTORE_PASSWORD=… java -cp … app.supermorph.helper.Main sign-jar index-v1.json index-v1.json index-v1.jar repo.keystore Alias
- * SUPERMORPH_KEYSTORE_PASSWORD=… java -cp … app.supermorph.helper.Main check-keystore uploaded.keystore <alias|->
- * (finish, sign-jar and check-keystore also read SUPERMORPH_KEY_PASSWORD when the key has its own password)
+ * java -cp morphe-desktop-all.jar:supermorphe-helper.jar app.supermorphe.helper.Main dump patches.mpp
+ * java -cp morphe-desktop-all.jar:supermorphe-helper.jar app.supermorphe.helper.Main inspect app.apk
+ * SUPERMORPHE_KEYSTORE_PASSWORD=… java -cp … app.supermorphe.helper.Main new-keystore out.keystore Alias
+ * SUPERMORPHE_KEYSTORE_PASSWORD=… java -cp … app.supermorphe.helper.Main finish unsigned.apk out.apk <versionCode|keep> app.keystore Alias
+ * SUPERMORPHE_KEYSTORE_PASSWORD=… java -cp … app.supermorphe.helper.Main sign-jar index-v1.json index-v1.json index-v1.jar repo.keystore Alias
+ * SUPERMORPHE_KEYSTORE_PASSWORD=… java -cp … app.supermorphe.helper.Main check-keystore uploaded.keystore <alias|->
+ * (finish, sign-jar and check-keystore also read SUPERMORPHE_KEY_PASSWORD when the key has its own password)
  * </pre>
  *
  * Exit codes: 0 ok, 1 failure (message on stderr), 2 usage.
@@ -90,7 +90,7 @@ public final class Main {
         try {
             File file = new File(args[1]);
             Map<String, Object> result;
-            String password = System.getenv("SUPERMORPH_KEYSTORE_PASSWORD");
+            String password = System.getenv("SUPERMORPHE_KEYSTORE_PASSWORD");
             if (args[0].equals("new-keystore")) {
                 result = newKeystore(file, args[2], password);
             } else if (args[0].equals("finish")) {
@@ -116,7 +116,7 @@ public final class Main {
      * own signer makes it), with one entry protected by the store password.
      */
     static Map<String, Object> newKeystore(File out, String alias, String password) throws Exception {
-        if (password == null || password.isEmpty()) throw new IllegalArgumentException("SUPERMORPH_KEYSTORE_PASSWORD is not set");
+        if (password == null || password.isEmpty()) throw new IllegalArgumentException("SUPERMORPHE_KEYSTORE_PASSWORD is not set");
         if (out.exists()) throw new IllegalArgumentException("already exists: " + out);
         // Android only checks validity at install time; make it outlive the app.
         Date validUntil = new Date(System.currentTimeMillis() + 100L * 365 * 24 * 3600 * 1000);

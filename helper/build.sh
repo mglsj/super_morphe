@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds build/supermorph-helper.jar. Compiling needs the morphe-desktop jar
+# Builds build/supermorphe-helper.jar. Compiling needs the morphe-desktop jar
 # (the patcher API lives inside it): pass it as $1 or MORPHE_DESKTOP_JAR,
 # otherwise the latest stable release is downloaded to build/.
 set -eu
@@ -20,5 +20,5 @@ if command -v cygpath >/dev/null 2>&1; then desktop=$(cygpath -w "$desktop"); fi
 
 rm -rf build/classes
 javac --release 21 -Xlint:all -Werror -cp "$desktop" -d build/classes $(find src -name '*.java')
-jar --create --file build/supermorph-helper.jar -C build/classes .
-echo "built helper/build/supermorph-helper.jar"
+jar --create --file build/supermorphe-helper.jar -C build/classes .
+echo "built helper/build/supermorphe-helper.jar"

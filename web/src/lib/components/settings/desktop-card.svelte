@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -46,20 +46,15 @@
 	}
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title class="flex items-center gap-2"><Cpu class="size-4" /> morphe-desktop</Card.Title>
-		<Card.Description>
-			Update checks install the latest stable release automatically unless you use a fixed JAR.
-			If you roll back, builds use that version until a newer release arrives.
-		</Card.Description>
-		{#if updateAvailable}
-			<Card.Action>
-				<Button disabled={busy} onclick={update}>Update to {status?.latest}</Button>
-			</Card.Action>
+<Disclosure icon={Cpu} title="Patcher version" summary={status?.fixed_jar ? 'Fixed by the server' : active ? `Morphe Desktop ${active.version}` : 'Morphe Desktop, which applies the patches'}>
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<p class="text-muted-foreground min-w-60 flex-1">Update checks install the latest stable release automatically unless you use a fixed JAR.
+			If you roll back, builds use that version until a newer release arrives.</p>
+{#if updateAvailable}
+			<Button disabled={busy} onclick={update}>Update to {status?.latest}</Button>
 		{/if}
-	</Card.Header>
-	<Card.Content class="grid gap-3 text-sm">
+	</div>
+	<div class="grid gap-3 text-sm">
 		{#if loadError}
 			<p class="text-destructive">{loadError}</p>
 		{/if}
@@ -95,5 +90,5 @@
 				{/if}
 			</p>
 		{/if}
-	</Card.Content>
-</Card.Root>
+	</div>
+</Disclosure>

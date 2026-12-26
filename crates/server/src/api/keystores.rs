@@ -36,7 +36,7 @@ pub async fn status(_: AdminSession, State(state): State<AppState>) -> ApiResult
 pub async fn file(_: AdminSession, State(state): State<AppState>, Path(purpose): Path<Purpose>) -> ApiResult<Response> {
     let bytes = signing::export_file(&state, purpose).await?;
     let size = bytes.len() as u64;
-    let name = format!("supermorph-{purpose}.keystore");
+    let name = format!("supermorphe-{purpose}.keystore");
     Ok(private(attachment(
         "application/octet-stream",
         &name,

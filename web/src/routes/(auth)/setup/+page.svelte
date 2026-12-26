@@ -35,7 +35,7 @@
 <div class="grid gap-6">
 	<Card.Root>
 		<Card.Header>
-			<Card.Title class="text-xl">Welcome to SuperMorph</Card.Title>
+			<Card.Title class="text-xl">Welcome to SuperMorphe</Card.Title>
 			<Card.Description>Create the admin account. You'll use it to manage apps, patches and builds.</Card.Description>
 		</Card.Header>
 		<Card.Content>
@@ -47,7 +47,7 @@
 		<Card.Header>
 			<Card.Title>Restore a backup</Card.Title>
 			<Card.Description>
-				Moving from another SuperMorph server? Restore its backup instead: apps, profiles, signing keys and its admin
+				Moving from another SuperMorphe server? Restore its backup instead: apps, profiles, signing keys and its admin
 				account come back, and the apps are built again.
 			</Card.Description>
 		</Card.Header>

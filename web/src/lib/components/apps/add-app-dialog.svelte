@@ -103,7 +103,7 @@
 						<Command.Item value={p.package_name} disabled={p.added || busy !== null}
 							onSelect={() => add(p.package_name)}
 						>
-							<AppIcon name={p.name ?? p.package_name} color={p.icon_color} />
+							<AppIcon name={p.name ?? p.package_name} color={p.icon_color} packageName={p.package_name} />
 							<div class="min-w-0 flex-1">
 								<div class="truncate font-medium">{p.name ?? p.package_name}</div>
 								<div class="text-muted-foreground truncate text-xs">{p.package_name}</div>

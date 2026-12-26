@@ -72,7 +72,7 @@ async fn the_repo_lists_the_last_three_builds() {
 
     let (v1, _) = public_json(&t, "/repo/index-v1.json").await;
     assert_eq!(v1["repo"]["address"], "http://localhost/repo");
-    assert_eq!(v1["repo"]["name"], "SuperMorph");
+    assert_eq!(v1["repo"]["name"], "SuperMorphe");
     let versions = v1["packages"][YOUTUBE].as_array().unwrap();
     let codes: Vec<i64> = versions.iter().map(|v| v["versionCode"].as_i64().unwrap()).collect();
     assert_eq!(codes, [BASE + 3, BASE + 2, BASE + 1]);

@@ -13,7 +13,7 @@ pub struct Config {
     pub web_dir: PathBuf,
     /// Java 21+ executable.
     pub java_bin: PathBuf,
-    /// The SuperMorph metadata helper (`helper/build/supermorph-helper.jar`).
+    /// The SuperMorphe metadata helper (`helper/build/supermorphe-helper.jar`).
     pub helper_jar: PathBuf,
     /// Use this morphe-desktop jar instead of downloading one.
     pub desktop_jar: Option<PathBuf>,
@@ -86,7 +86,7 @@ impl Config {
             web_dir: env_opt("WEB_DIR").unwrap_or_else(|| "web/build".into()).into(),
             java_bin: env_opt("JAVA_BIN").unwrap_or_else(|| "java".into()).into(),
             helper_jar: env_opt("HELPER_JAR")
-                .unwrap_or_else(|| "helper/build/supermorph-helper.jar".into())
+                .unwrap_or_else(|| "helper/build/supermorphe-helper.jar".into())
                 .into(),
             desktop_jar: env_opt("MORPHE_DESKTOP_JAR").map(Into::into),
             github_token: env_opt("GITHUB_TOKEN"),
@@ -127,6 +127,7 @@ impl Config {
     }
 
     pub fn database_path(&self) -> PathBuf {
+        // The app's old name, which existing servers have their data under.
         self.data_dir.join("supermorph.db")
     }
 

@@ -73,9 +73,9 @@
 	}
 </script>
 
-<Card.Root>
+<Card.Root class="rounded-none ring-0">
 	<Card.Header>
-		<Card.Title>Original APKs</Card.Title>
+		<Card.Title>Stored APKs</Card.Title>
 		<Card.Description>
 			The app to patch: an .apk, or a split bundle (.apkm, .xapk, .apks), uploaded or downloaded from a store.
 			Builds use the newest one of the profile's target version. Every APK must carry the app's signing key.

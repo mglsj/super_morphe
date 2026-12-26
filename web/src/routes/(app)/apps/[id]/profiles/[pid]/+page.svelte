@@ -8,7 +8,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import AppIcon from '#lib/components/apps/app-icon.svelte';
-	import { appIconUrl } from '#lib/apps.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
 	import SelectorPatch from '#lib/components/selector/selector-patch.svelte';
 	import { api } from '#lib/api/client.js';
@@ -144,7 +143,7 @@
 	</a>
 
 	<div class="flex flex-wrap items-center gap-4">
-		<AppIcon name={sel.app.name} color={sel.app.icon_color} src={appIconUrl(sel.app)} class="size-12" />
+		<AppIcon name={sel.app.name} color={sel.app.icon_color} packageName={sel.app.package_name} class="size-12" />
 		<div class="min-w-40 flex-1">
 			<h1 class="text-2xl font-semibold tracking-tight">Patches</h1>
 			<p class="text-muted-foreground mt-1 text-sm">

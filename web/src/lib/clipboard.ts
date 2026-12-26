@@ -18,7 +18,10 @@ function legacyCopy(text: string): boolean {
 	const field = Object.assign(document.createElement('textarea'), { value: text });
 	field.setAttribute('readonly', '');
 	field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
-	document.body.append(field);
+	// An open dialog takes the focus back from anything outside it, which would
+	// clear the selection before it is copied: put the field inside.
+	const dialog = previousFocus?.closest('[role="dialog"], [role="alertdialog"]');
+	(dialog ?? document.body).append(field);
 	field.select();
 	try {
 		return document.execCommand('copy');

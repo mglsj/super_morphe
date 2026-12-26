@@ -1,12 +1,13 @@
 //! Builds: a queue in SQLite run one at a time by [`worker`], with live
 //! status and log lines sent to [`Events`] subscribers.
 
+pub mod package;
 pub mod plan;
 pub mod retention;
 pub mod worker;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
@@ -21,6 +22,7 @@ use crate::{
     error::{ApiError, ApiResult},
     morphe::PatchReport,
     profiles,
+    versions::{Availability, Found},
 };
 
 type Result<T> = ApiResult<T>;
@@ -78,6 +80,9 @@ pub struct BuildPlan {
 pub struct PlannedBundle {
     pub source_id: i64,
     pub source_name: String,
+    /// `owner/name` on GitHub; absent in builds from before it was recorded.
+    #[serde(default)]
+    pub repo: Option<String>,
     pub version: String,
     pub sha256: String,
 }
@@ -316,7 +321,8 @@ struct Target {
 }
 
 fn variant_targets(sel: &crate::selection::ProfileSelection, version: &str) -> Vec<Target> {
-    plan::variants(sel, version)
+    sel.wanted(Some(version))
+        .variants()
         .into_iter()
         .map(|(abi, code)| Target {
             version: version.into(),
@@ -326,15 +332,30 @@ fn variant_targets(sel: &crate::selection::ProfileSelection, version: &str) -> V
         .collect()
 }
 
+/// Queues what changed since the profile's last builds, as far as the APKs
+/// can be had: a build that can't get its APK would only fail.
 pub(crate) async fn enqueue_auto(
     state: &AppState,
     sel: &crate::selection::ProfileSelection,
     version: &str,
-    code: Option<i64>,
+    available: &Availability,
 ) -> Result<Vec<i64>> {
     let profile_id = sel.profile.id;
+    let wanted = sel.wanted(Some(version));
     let mut targets = variant_targets(sel, version);
-    if targets.is_empty() {
+    if !targets.is_empty() {
+        targets.retain(|t| {
+            t.variant
+                .is_some_and(|(_, code)| available.find(version, &[code]) == Found::Yes)
+        });
+    } else if available.suits(version, &wanted) == Found::Yes {
+        // The stored build it would use, so a better one that turns up counts as a change.
+        let code = match wanted.codes() {
+            [] => None,
+            codes => apk_files::pick(&state.db, sel.app.id, Some(version), codes, false)
+                .await?
+                .and_then(|apk| apk.version_code),
+        };
         targets.push(Target {
             version: version.into(),
             fingerprint: fingerprint(version, sel, code),
@@ -365,7 +386,7 @@ pub fn fingerprint(app_version: &str, sel: &crate::selection::ProfileSelection, 
         .filter_map(|s| s.bundle_sha256.as_ref().map(|v| format!("{}={v}", s.source_id)))
         .collect();
     bundles.sort();
-    let variant = version_code.filter(|code| plan::wanted_codes(sel, Some(app_version)).contains(code));
+    let variant = version_code.filter(|code| sel.wanted(Some(app_version)).accepts(*code));
     format!("{app_version}|{variant:?}|{}", bundles.join(","))
 }
 
@@ -460,8 +481,9 @@ async fn insert(
 /// and bundles are used, not the old build's.
 pub async fn rebuild(state: &AppState, id: i64) -> Result<BuildView> {
     let old = get(&state.db, id).await?;
+    let old_missed_its_apk = old.missing_apk.is_some();
     // The worker records the APK and its version together when it picks one.
-    if old.apk_file_id.is_none() && old.app_version.is_some() {
+    if old.apk_file_id.is_none() && old.app_version.is_some() && !old_missed_its_apk {
         return Err(ApiError::Conflict("the APK this build used has been deleted"));
     }
     // Preserve the architecture when rebuilding a single member of a pair.
@@ -481,14 +503,10 @@ pub async fn rebuild(state: &AppState, id: i64) -> Result<BuildView> {
             }
         }
     }
-    // A failed version-code mismatch must not keep reusing the incompatible APK.
-    if old.missing_apk.is_some() && old.apk_file_id.is_some() {
-        let sel = crate::selection::get(state, old.profile_id).await?;
-        if let Some(version) = &sel.target_version
-            && !variant_targets(&sel, version).is_empty()
-        {
-            return enqueue(state, old.profile_id, BuildTrigger::Rebuild, None).await;
-        }
+    // A build that failed for want of the right APK looks for it again,
+    // instead of failing with the same one.
+    if old_missed_its_apk {
+        return enqueue(state, old.profile_id, BuildTrigger::Rebuild, None).await;
     }
     enqueue(state, old.profile_id, BuildTrigger::Rebuild, old.apk_file_id).await
 }
@@ -627,6 +645,55 @@ pub struct Download {
     /// Path of the file, relative to the server.
     #[sqlx(skip)]
     pub url: String,
+    /// What it was patched with.
+    #[sqlx(skip)]
+    pub sources: Vec<DownloadSource>,
+}
+
+/// A patch source used in a download, and its patches in it.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct DownloadSource {
+    pub name: String,
+    /// `owner/name` on GitHub.
+    pub repo: Option<String>,
+    /// The bundle's version.
+    pub version: String,
+    /// Names only: option values may be private.
+    pub patches: Vec<String>,
+}
+
+/// The sources of a build whose patches were applied, for the public page.
+fn download_sources(
+    plan: BuildPlan,
+    report: Option<PatchReport>,
+    repos: &HashMap<i64, (String, String)>,
+) -> Vec<DownloadSource> {
+    let applied: Option<HashSet<String>> = report
+        .map(|r| r.applied_patches.into_iter().collect::<HashSet<_>>())
+        .filter(|a| !a.is_empty());
+    plan.bundles
+        .into_iter()
+        .map(|b| DownloadSource {
+            patches: plan
+                .patches
+                .iter()
+                .filter(|p| p.source_id == b.source_id && applied.as_ref().is_none_or(|a| a.contains(&p.name)))
+                .map(|p| p.name.clone())
+                .collect(),
+            // Ids of deleted sources can be reused, so an older build's repo
+            // is looked up only if the name still matches.
+            repo: b.repo.or_else(|| {
+                repos
+                    .get(&b.source_id)
+                    .filter(|(name, _)| *name == b.source_name)
+                    .map(|(_, repo)| repo.clone())
+            }),
+            name: b.source_name,
+            version: b.version,
+        })
+        .filter(|s| !s.patches.is_empty())
+        .collect()
 }
 
 pub async fn downloads(db: &SqlitePool) -> Result<Vec<Download>> {
@@ -641,8 +708,24 @@ pub async fn downloads(db: &SqlitePool) -> Result<Vec<Download>> {
     .bind(BuildStatus::Succeeded)
     .fetch_all(db)
     .await?;
+    let repos: HashMap<i64, (String, String)> =
+        sqlx::query_as::<_, (i64, String, String)>("SELECT id, name, repo FROM patch_source")
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .map(|(id, name, repo)| (id, (name, repo)))
+            .collect();
     for d in &mut rows {
         d.url = download_path(d.build_id, &d.file_name);
+        let (plan, report): (Option<String>, Option<String>) =
+            sqlx::query_as("SELECT plan, report FROM build WHERE id = ?")
+                .bind(d.build_id)
+                .fetch_one(db)
+                .await?;
+        // A record this version can't read just leaves the list out.
+        if let Some(plan) = plan.and_then(|p| serde_json::from_str(&p).ok()) {
+            d.sources = download_sources(plan, report.and_then(|r| serde_json::from_str(&r).ok()), &repos);
+        }
     }
     Ok(rows)
 }

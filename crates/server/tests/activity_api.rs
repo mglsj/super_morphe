@@ -7,7 +7,7 @@ use axum::{
 use common::{TestApp, spawn};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use supermorph::notifications;
+use supermorphe::notifications;
 use tower::ServiceExt;
 
 async fn rpc(t: &TestApp, token: &str, method: &str, params: Value) -> (StatusCode, Value) {
@@ -89,6 +89,20 @@ async fn scoped_agents_are_opt_in_audited_expiring_and_revocable() {
         .execute(&t.state.db)
         .await
         .unwrap();
+    // No expiry has to be asked for, and lasts until the token is revoked.
+    let body = json!({"name":"forever","scopes":["read"]});
+    let r = t.call("POST", "/api/agents", Some(body), Some(&c)).await;
+    assert!(r.status.is_client_error());
+    let body = json!({"name":"forever","days":null,"scopes":["read"]});
+    let r = t.call("POST", "/api/agents", Some(body), Some(&c)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let forever = r.body["token"].as_str().unwrap();
+    assert_eq!(rpc(&t, forever, "ping", json!({})).await.0, StatusCode::OK);
+    let list = t.call("GET", "/api/agents", None, Some(&c)).await.body;
+    assert!(list["credentials"][0]["expires_at"].is_null());
+    let path = format!("/api/agents/{}", r.body["id"]);
+    assert_eq!(t.call("DELETE", &path, None, Some(&c)).await.status, StatusCode::OK);
+    assert_eq!(rpc(&t, forever, "ping", json!({})).await.0, StatusCode::UNAUTHORIZED);
     // A LAN address works without BASE_URL; a host name could be a rebound one.
     assert_eq!(
         rpc_at(&t, "192.168.0.19:8080", token, "ping", json!({})).await.0,
@@ -174,7 +188,7 @@ async fn missing_apk_clears_after_upload_and_rebuild_recovers() {
     let feed = || notifications::feed(s, Default::default());
     let before = feed().await.unwrap();
     assert!(before["items"].as_array().unwrap().iter().any(|r| r["kind"] == "apk"));
-    let build = || supermorph::builds::enqueue(s, profile, supermorph::builds::BuildTrigger::Manual, None);
+    let build = || supermorphe::builds::enqueue(s, profile, supermorphe::builds::BuildTrigger::Manual, None);
     let mut failed = vec![];
     for _ in 0..2 {
         let b = build().await.unwrap();

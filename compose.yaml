@@ -2,9 +2,9 @@
 # Then open http://<this machine>:8080 and create the admin account (or
 # restore a backup).
 services:
-  supermorph:
+  supermorphe:
     build: .
-    image: supermorph:local
+    image: supermorphe:local
     restart: unless-stopped
     ports:
       # On every interface: phones on the network install from it. Use
@@ -28,7 +28,7 @@ services:
       # Builds need about 2 GB of Java heap for large apps (changeable in Settings).
       JAVA_MEMORY: 2g
       # Files in S3 (or MinIO, R2) instead of the data volume:
-      # S3_BUCKET: supermorph
+      # S3_BUCKET: supermorphe
       # S3_ENDPOINT: http://minio:9000
 
 volumes:

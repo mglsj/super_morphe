@@ -7,7 +7,7 @@ Requirements: Rust (stable), Bun 1.4+, and an OpenJDK 21+ build such as Temurin 
 helper/build.sh
 
 # API server on :8080 (data goes to ./data)
-cargo run -p supermorph
+cargo run -p supermorphe
 
 # Web UI with hot reload on :5173, proxying /api to :8080
 cd web && bun install && bun run dev

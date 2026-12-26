@@ -1,6 +1,6 @@
 <script lang="ts">
 	import ActivitySettings from '#lib/components/activity/activity-settings.svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -20,6 +20,8 @@
 	import type { SettingsView } from '#lib/api/gen/SettingsView.js';
 	import type { Automation } from '#lib/api/gen/Automation.js';
 	import type { RepoSettings } from '#lib/api/gen/RepoSettings.js';
+	import PageHeader from '#lib/components/app/page-header.svelte';
+	import Settings from '@lucide/svelte/icons/settings';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Store from '@lucide/svelte/icons/store';
@@ -106,189 +108,184 @@
 </script>
 
 <div class="mx-auto grid max-w-3xl gap-6">
-	<div>
-		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
-		<p class="text-muted-foreground mt-1 text-sm">
-			Update checks, builds, the Google Play account, the F-Droid repo, signing keys and backups.
-		</p>
-	</div>
+	<PageHeader icon={Settings} title="Settings" />
 
-	<ActivitySettings />
-	<Card.Root>
-		<Card.Header>
-			<Card.Title class="flex items-center gap-2"><CalendarClock class="size-4" /> Update checks</Card.Title>
-			<Card.Description>
-				Looks for new patch bundle releases and app versions, and builds the profiles whose target version or
-				bundles changed. A failed build is retried only after something changes again.
-			</Card.Description>
-			<Card.Action>
-				<Button variant="outline" disabled={checking} onclick={checkNow}>
-					<RefreshCw class={[checking && 'animate-spin']} data-icon="inline-start" /> Check now
-				</Button>
-			</Card.Action>
-		</Card.Header>
-		<Card.Content>
-			<form class="grid gap-4" onsubmit={save}>
-				<div class="flex items-center justify-between gap-4">
-					<Label for="hours" class="grid gap-1 font-normal">
-						<span class="font-medium">Check every</span>
-						<span class="text-muted-foreground text-sm">Hours between checks; 0 turns them off.</span>
-					</Label>
-					<div class="flex items-center gap-2">
-						<Input id="hours" type="number" min="0" max="168" class="w-20" bind:value={automation.check_every_hours} />
-						<span class="text-muted-foreground text-sm">hours</span>
-					</div>
-				</div>
-				<div class="flex items-center justify-between gap-4">
-					<Label for="apply" class="grid gap-1 font-normal">
-						<span class="font-medium">Apply patch bundle updates</span>
-						<span class="text-muted-foreground text-sm">
-							Move sources to new releases on their own (the signer is still checked). Off: they wait on the
-							Patch sources page.
-						</span>
-					</Label>
-					<Switch id="apply" bind:checked={automation.apply_source_updates} />
-				</div>
-				<div class="flex items-center justify-between gap-4">
-					<Label for="auto" class="grid gap-1 font-normal">
-						<span class="font-medium">Build automatically</span>
-						<span class="text-muted-foreground text-sm">Queue builds of enabled profiles when something changed.</span>
-					</Label>
-					<Switch id="auto" bind:checked={automation.auto_build} />
-				</div>
-				<div>
-					<Button type="submit" disabled={!dirty || saving}>Save</Button>
-				</div>
-			</form>
-		</Card.Content>
-		<Card.Footer class="text-muted-foreground grid gap-1 border-t text-sm">
-			{#if report}
-				<div>
-					Last check {timeAgo(report.finished_at)}: {plural(report.apps_checked, 'app')} looked up,
-					{plural(report.builds_queued.length, 'build')} queued{#if report.sources_updated.length}, updated {report.sources_updated.join(
-							', '
-						)}{/if}.
-					{#if report.builds_queued.length}<a class="underline" href="/builds">See builds</a>{/if}
-				</div>
-				{#if report.updates_available.length}
-					<div>
-						Waiting: {report.updates_available.join(', ')} (<a class="underline" href="/sources">apply</a>).
-					</div>
-				{/if}
-				{#each report.errors as error, i (i)}
-					<div class="text-destructive">{error}</div>
-				{/each}
-			{:else}
-				No check has run yet.
-			{/if}
-		</Card.Footer>
-	</Card.Root>
-
-	<BuildSettingsCard saved={settings.builds} />
-
-	<Card.Root>
-		<Card.Header>
-			<Card.Title class="flex items-center gap-2"><Store class="size-4" /> Google Play</Card.Title>
-			<Card.Description>
-				Downloads the latest version of apps set to Google Play. Use a spare Google account, not your own: Google
-				can lock accounts used this way.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			{#if settings.play}
-				<div class="flex flex-wrap items-center gap-3 text-sm">
-					<div class="flex-1">
-						<div class="font-medium">{settings.play.email}</div>
-						<div class="text-muted-foreground">
-							As a {settings.play_devices.find((d) => d.id === settings.play?.device)?.label ?? settings.play.device}
+	<div class="grid gap-3">
+		<Disclosure icon={CalendarClock} hue="sources" title="Update checks" summary={settings.automation.check_every_hours ? `Every ${plural(settings.automation.check_every_hours, 'hour')}` : 'Off'}>
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<p class="text-muted-foreground min-w-60 flex-1">Looks for new patch bundle releases and app versions, and builds the profiles whose target version or
+					bundles changed. A failed build is retried only after something changes again.</p>
+	<Button variant="outline" disabled={checking} onclick={checkNow}>
+						<RefreshCw class={[checking && 'animate-spin']} data-icon="inline-start" /> Check now
+					</Button>
+		</div>
+			<div>
+				<form class="grid gap-4" onsubmit={save}>
+					<div class="flex items-center justify-between gap-4">
+						<Label for="hours" class="grid gap-1 font-normal">
+							<span class="font-medium">Check every</span>
+							<span class="text-muted-foreground text-sm">Hours between checks; 0 turns them off.</span>
+						</Label>
+						<div class="flex items-center gap-2">
+							<Input id="hours" type="number" min="0" max="168" class="w-20" bind:value={automation.check_every_hours} />
+							<span class="text-muted-foreground text-sm">hours</span>
 						</div>
 					</div>
-					<div class="flex flex-wrap gap-2">
-						<PlayTokenDialog />
-						<Button variant="outline" onclick={() => (removeOpen = true)}>Remove</Button>
+					<div class="flex items-center justify-between gap-4">
+						<Label for="apply" class="grid gap-1 font-normal">
+							<span class="font-medium">Apply patch bundle updates</span>
+							<span class="text-muted-foreground text-sm">
+								Move sources to new releases on their own (the signer is still checked). Off: they wait on the
+								Patch sources page.
+							</span>
+						</Label>
+						<Switch id="apply" bind:checked={automation.apply_source_updates} />
 					</div>
-				</div>
-			{:else}
-				<form class="grid gap-4" onsubmit={connect}>
-					<ol class="text-muted-foreground flex list-decimal flex-col gap-1 pl-5 text-sm">
-						<li>
-							In a private browser window, open
-							<a class="underline" href="https://accounts.google.com/EmbeddedSetup" target="_blank" rel="noreferrer"
-								>accounts.google.com/EmbeddedSetup</a
-							>, sign in with the spare account and accept the terms.
-						</li>
-						<li>
-							Open the developer tools, find the cookies of accounts.google.com and copy the value of
-							<code>oauth_token</code> (it starts with <code>oauth2_4/</code>).
-						</li>
-						<li>Paste it below within a few minutes: it works once, and is exchanged for a lasting token.</li>
-					</ol>
-					<div class="grid gap-2">
-						<Label for="email">Email</Label>
-						<Input id="email" type="email" autocomplete="off" required bind:value={email} />
-					</div>
-					<div class="grid gap-2">
-						<Label for="token">oauth_token</Label>
-						<Input id="token" type="password" autocomplete="off" required placeholder="oauth2_4/…" bind:value={token} />
-					</div>
-					<div class="grid gap-2">
-						<Label>Device</Label>
-						<p class="text-muted-foreground text-sm">
-							Play sends the split APKs this device needs (CPU, screen density). Pick one like the phones you
-							install on.
-						</p>
-						<RadioGroup.Root bind:value={device} class="grid gap-2 sm:grid-cols-2">
-							{#each settings.play_devices as d (d.id)}
-								<div class="flex items-center gap-2">
-									<RadioGroup.Item value={d.id} id="dev-{d.id}" />
-									<Label for="dev-{d.id}" class="font-normal">{d.label}</Label>
-								</div>
-							{/each}
-						</RadioGroup.Root>
+					<div class="flex items-center justify-between gap-4">
+						<Label for="auto" class="grid gap-1 font-normal">
+							<span class="font-medium">Build automatically</span>
+							<span class="text-muted-foreground text-sm">Queue builds of enabled profiles when something changed.</span>
+						</Label>
+						<Switch id="auto" bind:checked={automation.auto_build} />
 					</div>
 					<div>
-						<Button type="submit" disabled={connecting}>{connecting ? 'Signing in…' : 'Sign in'}</Button>
+						<Button type="submit" disabled={!dirty || saving}>Save</Button>
 					</div>
 				</form>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+			</div>
+			<div class="text-muted-foreground grid gap-1 border-t pt-4">
+				{#if report}
+					<div>
+						Last check {timeAgo(report.finished_at)}: {plural(report.apps_checked, 'app')} looked up,
+						{plural(report.builds_queued.length, 'build')} queued{#if report.sources_updated.length}, updated {report.sources_updated.join(
+								', '
+							)}{/if}.
+						{#if report.builds_queued.length}<a class="underline" href="/builds">See builds</a>{/if}
+					</div>
+					{#if report.updates_available.length}
+						<div>
+							Waiting: {report.updates_available.join(', ')} (<a class="underline" href="/sources">apply</a>).
+						</div>
+					{/if}
+					{#each report.errors as error, i (i)}
+						<div class="text-destructive">{error}</div>
+					{/each}
+				{:else}
+					No check has run yet.
+				{/if}
+			</div>
+		</Disclosure>
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title class="flex items-center gap-2"><Package class="size-4" /> F-Droid repo</Card.Title>
-			<Card.Description>
-				Phones follow the published profile of each app through F-Droid, Droid-ify, Neo Store or Obtainium, and
-				get every rebuild as an update. Its address and fingerprint are on the
-				<a class="underline" href="/downloads">Downloads</a> page.
-			</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<form class="grid gap-4" onsubmit={saveRepo}>
-				<div class="grid gap-2">
-					<Label for="repo-name">Name</Label>
-					<Input id="repo-name" required maxlength={60} bind:value={repo.name} />
-				</div>
-				<div class="grid gap-2">
-					<Label for="repo-description">Description</Label>
-					<Textarea id="repo-description" maxlength={500} rows={2} bind:value={repo.description} />
-				</div>
-				<div>
-					<Button type="submit" disabled={!repoDirty || savingRepo}>Save</Button>
-				</div>
-			</form>
-		</Card.Content>
-	</Card.Root>
+		<ActivitySettings part="notifications" />
 
-	<KeysCard bind:keystore />
+		<Disclosure icon={Store} hue="apps" title="Google Play" summary={settings.play ? `Signed in as ${settings.play.email}` : 'Not signed in'}>
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<p class="text-muted-foreground min-w-60 flex-1">Downloads the latest version of apps set to Google Play. Use a spare Google account, not your own: Google
+					can lock accounts used this way.</p>
+		</div>
+			<div>
+				{#if settings.play}
+					<div class="flex flex-wrap items-center gap-3 text-sm">
+						<div class="flex-1">
+							<div class="font-medium">{settings.play.email}</div>
+							<div class="text-muted-foreground">
+								As a {settings.play_devices.find((d) => d.id === settings.play?.device)?.label ?? settings.play.device}
+							</div>
+						</div>
+						<div class="flex flex-wrap gap-2">
+							<PlayTokenDialog />
+							<Button variant="outline" onclick={() => (removeOpen = true)}>Remove</Button>
+						</div>
+					</div>
+				{:else}
+					<form class="grid gap-4" onsubmit={connect}>
+						<ol class="text-muted-foreground flex list-decimal flex-col gap-1 pl-5 text-sm">
+							<li>
+								In a private browser window, open
+								<a class="underline" href="https://accounts.google.com/EmbeddedSetup" target="_blank" rel="noreferrer"
+									>accounts.google.com/EmbeddedSetup</a
+								>, sign in with the spare account and accept the terms.
+							</li>
+							<li>
+								Open the developer tools, find the cookies of accounts.google.com and copy the value of
+								<code>oauth_token</code> (it starts with <code>oauth2_4/</code>).
+							</li>
+							<li>Paste it below within a few minutes: it works once, and is exchanged for a lasting token.</li>
+						</ol>
+						<div class="grid gap-2">
+							<Label for="email">Email</Label>
+							<Input id="email" type="email" autocomplete="off" required bind:value={email} />
+						</div>
+						<div class="grid gap-2">
+							<Label for="token">oauth_token</Label>
+							<Input id="token" type="password" autocomplete="off" required placeholder="oauth2_4/…" bind:value={token} />
+						</div>
+						<div class="grid gap-2">
+							<Label>Device</Label>
+							<p class="text-muted-foreground text-sm">
+								Play sends the split APKs this device needs (CPU, screen density). Pick one like the phones you
+								install on.
+							</p>
+							<RadioGroup.Root bind:value={device} class="grid gap-2 sm:grid-cols-2">
+								{#each settings.play_devices as d (d.id)}
+									<div class="flex items-center gap-2">
+										<RadioGroup.Item value={d.id} id="dev-{d.id}" />
+										<Label for="dev-{d.id}" class="font-normal">{d.label}</Label>
+									</div>
+								{/each}
+							</RadioGroup.Root>
+						</div>
+						<div>
+							<Button type="submit" disabled={connecting}>{connecting ? 'Signing in…' : 'Sign in'}</Button>
+						</div>
+					</form>
+				{/if}
+			</div>
+		</Disclosure>
 
-	<BackupCard
-		onbackup={async () => {
-			keystore = await api().keystore();
-		}}
-	/>
+		<KeysCard bind:keystore />
 
-	<DesktopCard />
+		<BackupCard
+			onbackup={async () => {
+				keystore = await api().keystore();
+			}}
+		/>
+	</div>
+
+	<section class="grid gap-3">
+		<div>
+			<h2 class="text-lg font-semibold tracking-tight">Advanced</h2>
+			<p class="text-muted-foreground text-sm">These work well as they are.</p>
+		</div>
+		<Disclosure icon={Package} hue="downloads" title="F-Droid repo" summary={settings.repo.name}>
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<p class="text-muted-foreground min-w-60 flex-1">Phones follow the published profile of each app through F-Droid, Droid-ify, Neo Store or Obtainium, and
+					get every rebuild as an update. Its address and fingerprint are on the
+					<a class="underline" href="/downloads">Downloads</a> page.</p>
+		</div>
+			<div>
+				<form class="grid gap-4" onsubmit={saveRepo}>
+					<div class="grid gap-2">
+						<Label for="repo-name">Name</Label>
+						<Input id="repo-name" required maxlength={60} bind:value={repo.name} />
+					</div>
+					<div class="grid gap-2">
+						<Label for="repo-description">Description</Label>
+						<Textarea id="repo-description" maxlength={500} rows={2} bind:value={repo.description} />
+					</div>
+					<div>
+						<Button type="submit" disabled={!repoDirty || savingRepo}>Save</Button>
+					</div>
+				</form>
+			</div>
+		</Disclosure>
+
+		<BuildSettingsCard saved={settings.builds} />
+
+		<ActivitySettings part="agents" />
+
+		<DesktopCard />
+	</section>
 </div>
 
 <ConfirmDialog

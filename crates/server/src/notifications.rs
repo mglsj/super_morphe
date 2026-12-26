@@ -3,10 +3,10 @@
 use crate::{
     AppState,
     api::AdminSession,
-    builds::Event,
+    builds::{Event, package},
     error::{ApiError, ApiResult},
     selection,
-    versions::Availability,
+    versions::{Availability, Found},
 };
 use axum::{
     Json,
@@ -289,7 +289,7 @@ async fn raise(s: &AppState, p: &Preferences, active: &mut HashSet<String>) -> A
                 // Keep this app's notices as they are; the others still refresh.
                 tracing::warn!(error=?e,app=app.id,"could not refresh app notifications");
                 for profile in &a.profiles {
-                    for prefix in ["apk", "version", "patches"] {
+                    for prefix in ["apk", "version", "patches", "package"] {
                         active.insert(format!("{prefix}:{}", profile.id));
                     }
                 }
@@ -303,7 +303,7 @@ async fn raise(s: &AppState, p: &Preferences, active: &mut HashSet<String>) -> A
                 Err(ApiError::NotFound) => continue,
                 Err(e) => {
                     tracing::warn!(error=?e,profile=id,"could not refresh profile notifications");
-                    for prefix in ["apk", "version", "patches"] {
+                    for prefix in ["apk", "version", "patches", "package"] {
                         active.insert(format!("{prefix}:{id}"));
                     }
                     continue;
@@ -311,25 +311,54 @@ async fn raise(s: &AppState, p: &Preferences, active: &mut HashSet<String>) -> A
             };
             let link = format!("{href}?profile={id}");
             let name = format!("{} · {}", app.name, profile.name);
+            if let Some((old, new)) = package::last_change(&s.db, id).await? {
+                notice!(
+                    format!("package:{id}"),
+                    "package",
+                    &format!("{name} is now a separate app"),
+                    &package::explain(&old, &new, &app.package_name),
+                    &link,
+                    true
+                );
+            }
             let latest:Option<(Option<String>,Option<String>)>=sqlx::query_as("SELECT app_version,missing_apk FROM build WHERE profile_id=? AND status IN ('succeeded','failed') ORDER BY id DESC LIMIT 1").bind(id).fetch_optional(&s.db).await?;
             let target = sel.target_version.as_deref().or_else(|| available.newest());
             // The resolver can fall back to an older uploaded version while
             // the recommended APK is still missing.
             let recommended = sel.recommended_version.as_deref().filter(|v| {
                 matches!(profile.version_mode, crate::profiles::VersionMode::Recommended)
-                    && !available.has(v)
+                    && available.suits(v, &sel.wanted(Some(v))) != Found::Yes
                     && target.is_none_or(|t| crate::metadata::compare_versions(v, t).is_gt())
             });
             let needed = recommended.or(target);
             let failed_missing = latest.as_ref().and_then(|b| b.1.as_deref());
-            if let Some(v) = needed
-                && !available.has(v)
-            {
+            // Of a pair of ARM builds, either can be the one that's missing.
+            let missing = needed.and_then(|v| {
+                let wanted = sel.wanted(Some(v));
+                let build = match available.suits(v, &wanted) {
+                    Found::No => return Some((v, String::new())),
+                    Found::OtherBuild => wanted.describe(),
+                    Found::Yes => {
+                        let lacking = wanted
+                            .variants()
+                            .into_iter()
+                            .filter(|(_, code)| available.find(v, &[*code]) != Found::Yes)
+                            .map(|(abi, code)| (abi.to_owned(), code));
+                        let lacking: Vec<_> = lacking.collect();
+                        if lacking.is_empty() {
+                            return None;
+                        }
+                        crate::builds::plan::describe_codes(lacking)
+                    }
+                };
+                Some((v, format!(", {build}")))
+            });
+            if let Some((v, build)) = missing {
                 notice!(
                     format!("apk:{id}"),
                     "apk",
                     &format!("{} needs an APK", app.name),
-                    &format!("{} · Version {v}", profile.name),
+                    &format!("{} · Version {v}{build}", profile.name),
                     &link,
                     true
                 );
@@ -395,7 +424,7 @@ pub async fn reconcile(s: &AppState) -> ApiResult<()> {
         }
     };
     let keys: Vec<String> = if complete {
-        sqlx::query_scalar("SELECT fingerprint FROM notifications WHERE resolved_at IS NULL AND kind IN ('key','refresh','apk','patches','store','update') AND fingerprint NOT LIKE 'applied:%' AND fingerprint!='desktop'").fetch_all(&s.db).await?
+        sqlx::query_scalar("SELECT fingerprint FROM notifications WHERE resolved_at IS NULL AND kind IN ('key','refresh','apk','patches','package','store','update') AND fingerprint NOT LIKE 'applied:%' AND fingerprint!='desktop'").fetch_all(&s.db).await?
     } else {
         Vec::new()
     };

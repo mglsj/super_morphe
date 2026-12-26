@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -7,7 +8,10 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import AppIcon from '#lib/components/apps/app-icon.svelte';
-	import { appIconUrl } from '#lib/apps.js';
+	import Disclosure from '#lib/components/app/disclosure.svelte';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import PackageChange from '#lib/components/apps/package-change.svelte';
+	import ProfileSources from '#lib/components/apps/profile-sources.svelte';
 	import ProfileSettings from '#lib/components/apps/profile-settings.svelte';
 	import NewProfileDialog from '#lib/components/apps/new-profile-dialog.svelte';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
@@ -27,6 +31,9 @@
 	import type { ProfileView } from '#lib/api/gen/ProfileView.js';
 	import type { ProfileSelection } from '#lib/api/gen/ProfileSelection.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
+	import FileBox from '@lucide/svelte/icons/file-box';
 	import Hammer from '@lucide/svelte/icons/hammer';
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -44,6 +51,19 @@
 	const targets = $derived([
 		...new Set(selections.map((s) => s.target_version).filter((v): v is string => v !== null))
 	]);
+	const offered = $derived(versions.versions.filter((v) => v.stores.length > 0).map((v) => v.version));
+	/** A profile targets a version that is neither stored nor offered by a store. */
+	const needsApk = $derived(
+		targets.some((v) => !apks.some((f) => f.version === v) && !offered.includes(v)) ||
+			(app.apk_source === 'upload' && apks.length === 0)
+	);
+	// Open at first when something is needed from the reader; theirs to close after that.
+	let originalOpen = $derived((void data.app.id, untrack(() => needsApk)));
+	const from = { upload: 'Uploaded by you', auto: 'From Google Play or APKPure', play: 'From Google Play', apkpure: 'From APKPure' };
+	const original = $derived(`${from[app.apk_source]}, ${apks.length ? plural(apks.length, 'APK') + ' stored' : 'none stored yet'}`);
+	const automation = (p: ProfileView) =>
+		(p.enabled ? 'Rebuilds by itself' : 'Off: builds only when you press Build') +
+		(p.publish ? ', published to the F-Droid repo' : '');
 	let starting = $state<number | null>(null);
 
 	function missingArm64(s: ProfileSelection, files: ApkFileView[]) {
@@ -106,10 +126,10 @@
 	</a>
 
 	<div class="flex flex-wrap items-center gap-4">
-		<AppIcon name={data.app.name} color={data.app.icon_color} src={appIconUrl(data.app)} class="size-14 text-xl" />
+		<AppIcon name={data.app.name} color={data.app.icon_color} packageName={data.app.package_name} class="size-14 text-xl" />
 		<div class="min-w-0 flex-1">
 			<h1 class="text-2xl font-semibold tracking-tight">{data.app.name}</h1>
-			<p class="text-muted-foreground mt-1 font-mono text-sm">{data.app.package_name}</p>
+			<p class="text-muted-foreground text-sm wrap-anywhere">{data.app.package_name}</p>
 		</div>
 		<ConfirmDialog
 			bind:open={deleteApp}
@@ -120,9 +140,18 @@
 			{busy}
 			onconfirm={removeApp}
 		/>
-		<Button variant="ghost" size="sm" onclick={() => (deleteApp = true)}>
-			<Trash2 data-icon="inline-start" /> Remove app
-		</Button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} variant="ghost" size="icon" aria-label="More for {data.app.name}"><EllipsisVertical /></Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="w-48">
+				<DropdownMenu.Group>
+					<DropdownMenu.Item variant="destructive" onSelect={() => (deleteApp = true)}><Trash2 /> Remove app</DropdownMenu.Item>
+				</DropdownMenu.Group>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 	</div>
 
 	<Tabs.Root value={tab} onValueChange={selectTab}>
@@ -144,14 +173,13 @@
 				<Card.Root>
 					<Card.Content class="flex flex-wrap items-center gap-4">
 						<div class="flex flex-1 items-center gap-3">
-							<ListChecks class="text-muted-foreground size-5" />
+							<span class="bg-section/12 text-section grid size-9 shrink-0 place-items-center rounded-lg"><ListChecks class="size-4.5" /></span>
 							<div>
 								<div class="font-medium">
-									{c.selected} of {plural(c.total, 'patch', 'patches')}
-									{#if c.changedOptions}<span class="text-muted-foreground font-normal">· {plural(c.changedOptions, 'option')} changed</span>{/if}
+									{c.selected} of {plural(c.total, 'patch', 'patches')} selected{#if c.changedOptions}<span class="text-muted-foreground font-normal">, {plural(c.changedOptions, 'option')} changed</span>{/if}
 								</div>
 								<div class="text-muted-foreground text-sm">
-									Target version: {s.target_version ?? 'any'}
+									Builds version {s.target_version ?? 'any'}
 									{#if s.profile.version_mode === 'pinned'}<Badge variant="outline" class="ml-1">pinned</Badge>{/if}
 								</div>
 							</div>
@@ -161,14 +189,21 @@
 								<TriangleAlert class="size-3" /> Needs review
 							</Badge>
 						{/if}
-						<Button variant="outline" href="/apps/{data.app.id}/profiles/{s.profile.id}">Choose patches</Button>
-						<Button
-							disabled={starting === s.profile.id || builds.some((b) => b.profile_id === s.profile.id && isActive(b.status))}
-							onclick={() => build(s)}
-						>
-							<Hammer data-icon="inline-start" /> Build
-						</Button>
+						<div class="flex gap-2 max-sm:w-full max-sm:*:flex-1">
+							<Button variant="outline" href="/apps/{data.app.id}/profiles/{s.profile.id}">Choose patches</Button>
+							<Button
+								disabled={starting === s.profile.id || builds.some((b) => b.profile_id === s.profile.id && isActive(b.status))}
+								onclick={() => build(s)}
+							>
+								<Hammer data-icon="inline-start" /> Build
+							</Button>
+						</div>
 					</Card.Content>
+					{#if s.package_change}
+						<Card.Footer class="text-warning items-start gap-2 border-t text-sm">
+							<PackageChange change={s.package_change} original={data.app.package_name} />
+						</Card.Footer>
+					{/if}
 					{#if missingArm64(s, apks)}
 						<Card.Footer class="text-warning gap-2 border-t text-sm">
 							<TriangleAlert class="size-4 shrink-0" />
@@ -186,17 +221,30 @@
 					{/if}
 				</Card.Root>
 
-				<ProfileSettings
-					selection={s}
-					sources={data.sources}
+				<ProfileSources
+					profile={s.profile}
+					appName={data.app.name}
+					sources={data.appSources}
 					onchange={(p) => {
 						s.profile = p;
 						changed(p);
 					}}
 				/>
 
-				<div class="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-					<div class="flex items-center gap-3">
+				<ProfileSettings
+					selection={s}
+					onchange={(p) => {
+						s.profile = p;
+						changed(p);
+					}}
+				/>
+
+				<Disclosure icon={CalendarClock} title="Automatic updates" summary={automation(s.profile)}>
+					<div class="flex items-center justify-between gap-4">
+						<Label for="enabled-{s.profile.id}" class="grid gap-1 font-normal">
+							<span class="font-medium">Build this profile automatically</span>
+							<span class="text-muted-foreground">Rebuild when its patches or the app get an update.</span>
+						</Label>
 						<Switch
 							id="enabled-{s.profile.id}"
 							checked={s.profile.enabled}
@@ -205,9 +253,14 @@
 								if (p) s.profile = p;
 							}}
 						/>
-						<Label for="enabled-{s.profile.id}">Build this profile automatically</Label>
 					</div>
-					<div class="flex items-center gap-3">
+					<div class="flex items-center justify-between gap-4">
+						<Label for="publish-{s.profile.id}" class="grid gap-1 font-normal">
+							<span class="font-medium">Publish to the F-Droid repo</span>
+							<span class="text-muted-foreground">
+								Phones get its last 3 builds through F-Droid clients and Obtainium. One profile per app.
+							</span>
+						</Label>
 						<Switch
 							id="publish-{s.profile.id}"
 							checked={s.profile.publish}
@@ -219,41 +272,51 @@
 								if (v) for (const o of selections) if (o !== s) o.profile.publish = false;
 							}}
 						/>
-						<Label for="publish-{s.profile.id}" title="Its last 3 builds are listed in the F-Droid repo, for F-Droid clients and Obtainium. One profile per app.">
-							Publish to the F-Droid repo
-						</Label>
 					</div>
-					<Button
-						variant="ghost"
-						size="sm"
-						disabled={selections.length === 1}
-						title={selections.length === 1 ? 'An app keeps at least one profile' : undefined}
-						onclick={() => {
-							deleteProfile = s.profile;
-							deleteProfileOpen = true;
-						}}
-					>
-						<Trash2 data-icon="inline-start" /> Delete profile
-					</Button>
-				</div>
+					{#if selections.length > 1}
+						<div class="border-t pt-4">
+							<Button
+								variant="destructive"
+								size="sm"
+								onclick={() => {
+									deleteProfile = s.profile;
+									deleteProfileOpen = true;
+								}}
+							>
+								<Trash2 data-icon="inline-start" /> Delete profile {s.profile.name}
+							</Button>
+						</div>
+					{/if}
+				</Disclosure>
 			</Tabs.Content>
 		{/each}
 	</Tabs.Root>
 
-	<AppSource bind:app bind:versions {targets} />
+	<Disclosure flush icon={FileBox} title="Original app" summary={original} bind:open={originalOpen}>
+		{#snippet badge()}
+			{#if needsApk}
+				<Badge variant="outline" class="border-warning/40 text-warning"><TriangleAlert /> Needs an APK</Badge>
+			{:else if app.check_error && app.apk_source !== 'upload'}
+				<Badge variant="outline" class="border-warning/40 text-warning"><TriangleAlert /> Check failed</Badge>
+			{/if}
+		{/snippet}
+		<div class="divide-y">
+			<AppSource bind:app bind:versions {targets} />
 
-	<ApkFiles
-		appId={data.app.id}
-		packageName={data.app.package_name}
-		bind:files={apks}
-		{targets}
-		offered={versions.versions.filter((v) => v.stores.length > 0).map((v) => v.version)}
-		onadded={async () => {
-			const [a, v] = await Promise.all([api().app(data.app.id), api().appVersions(data.app.id)]);
-			app = a;
-			versions = v;
-		}}
-	/>
+			<ApkFiles
+				appId={data.app.id}
+				packageName={data.app.package_name}
+				bind:files={apks}
+				{targets}
+				{offered}
+				onadded={async () => {
+					const [a, v] = await Promise.all([api().app(data.app.id), api().appVersions(data.app.id)]);
+					app = a;
+					versions = v;
+				}}
+			/>
+		</div>
+	</Disclosure>
 
 	<section class="grid gap-3">
 		<div class="flex items-center justify-between">
