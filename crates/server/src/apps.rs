@@ -7,7 +7,8 @@ use sqlx::{FromRow, SqlitePool};
 use ts_rs::TS;
 
 use crate::{
-    AppState, apk_files, builds,
+    AppState, apk_files,
+    builds::{self, BuildStatus},
     error::{ApiError, ApiResult},
     metadata::package_summaries,
     option_files,
@@ -78,6 +79,8 @@ pub struct AppView {
     pub last_patches: Option<Vec<BuiltPatch>>,
     /// Failed builds that no later build made up for, newest first.
     pub failed_builds: Vec<FailedBuild>,
+    /// `running` while one of its builds runs, `queued` while one waits, else unset.
+    pub active_build: Option<BuildStatus>,
 }
 
 /// A profile's last build, or its last one for an architecture, that failed.
@@ -197,6 +200,18 @@ async fn failed_builds(db: &SqlitePool, app_id: i64) -> Result<Vec<FailedBuild>>
     .await?)
 }
 
+/// The app's build in progress: a running one counts before a waiting one.
+async fn active_build(db: &SqlitePool, app_id: i64) -> Result<Option<BuildStatus>> {
+    Ok(sqlx::query_scalar(
+        "SELECT b.status FROM build b JOIN profile p ON p.id = b.profile_id
+         WHERE p.app_id = ? AND b.status IN ('queued', 'running')
+         ORDER BY b.status = 'running' DESC LIMIT 1",
+    )
+    .bind(app_id)
+    .fetch_optional(db)
+    .await?)
+}
+
 #[derive(Debug, Serialize, TS)]
 #[ts(export)]
 pub struct AvailablePackage {
@@ -266,17 +281,22 @@ async fn view(db: &SqlitePool, app: App, with_builds: bool) -> Result<AppView> {
         } else {
             vec![]
         },
+        active_build: if with_builds {
+            active_build(db, app.id).await?
+        } else {
+            None
+        },
         profiles: profiles::list_for_app(db, app.id).await?,
         app,
     })
 }
 
-/// Every app with its profiles, last built patches and failures, for the apps page.
+/// Every app with its profiles and what its builds came to, for the apps page.
 pub async fn list(db: &SqlitePool) -> Result<Vec<AppView>> {
     list_with(db, true).await
 }
 
-/// Every app with its profiles only: `last_patches` and `failed_builds` are left out.
+/// Every app with its profiles only: nothing about its builds is filled in.
 pub async fn list_profiles(db: &SqlitePool) -> Result<Vec<AppView>> {
     list_with(db, false).await
 }

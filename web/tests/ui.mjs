@@ -265,6 +265,21 @@ try {
 	await confirmDelete.waitFor({ state: 'hidden' });
 	await page.unroute(apksApi);
 
+	// A card says when its app is being built.
+	for (const [active_build, text] of [['running', 'Building'], ['queued', 'Queued']]) {
+		await page.route(/\/api\/apps$/, async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({ response, json: (await response.json()).map((a) => ({ ...a, active_build })) });
+		});
+		await page.goto('/apps');
+		const card = page.locator('main a[href="/apps/1"]');
+		await card.getByText(text, { exact: true }).waitFor();
+		assert.equal(await card.getByText('Up to date').count(), 0);
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+		await shot(`apps-${active_build}`);
+		await page.unroute(/\/api\/apps$/);
+	}
+
 	// Failed builds show on the Apps page and at the top of the app's page.
 	const failure = {
 		build_id: 1, profile_id: 1, profile_name: 'Default', version: '20.3.0', abi: 'armeabi-v7a', version_code: 20003001,

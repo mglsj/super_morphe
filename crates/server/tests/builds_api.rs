@@ -190,6 +190,41 @@ async fn apps_show_failures_until_a_later_build_settles_them() {
 }
 
 #[tokio::test]
+async fn apps_say_when_a_build_is_waiting_or_running() {
+    let (t, c, app, p) = ready(patches()).await;
+    let active = async || {
+        let one = t.call("GET", &format!("/api/apps/{app}"), None, Some(&c)).await.body;
+        let all = t.call("GET", "/api/apps", None, Some(&c)).await.body;
+        assert_eq!(all[0]["active_build"], one["active_build"], "both pages agree");
+        one["active_build"].clone()
+    };
+    let set = async |abi: &str, status: &str| {
+        sqlx::query(
+            "INSERT INTO build(profile_id, trigger, status, target_abi, queued_at) VALUES (?1, 'manual', ?2, ?3, 0)
+             ON CONFLICT DO UPDATE SET status = ?2",
+        )
+        .bind(p)
+        .bind(status)
+        .bind(abi)
+        .execute(&t.state.db)
+        .await
+        .unwrap();
+    };
+    assert_eq!(active().await, Value::Null);
+    set("arm64-v8a", "queued").await;
+    assert_eq!(active().await, "queued");
+    // One architecture runs while the other waits.
+    set("armeabi-v7a", "queued").await;
+    set("armeabi-v7a", "running").await;
+    assert_eq!(active().await, "running");
+    sqlx::query("UPDATE build SET status = 'succeeded'")
+        .execute(&t.state.db)
+        .await
+        .unwrap();
+    assert_eq!(active().await, Value::Null);
+}
+
+#[tokio::test]
 async fn builds_the_target_version_and_serves_it() {
     let (t, c, _, p) = ready(patches()).await;
     let save = json!({"sources": [{"source_id": 1, "bundle_version": "v1", "selected": ["Hide ads"],

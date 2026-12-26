@@ -9,7 +9,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	/** `quiet`: in a list, where most builds succeed, success is muted so failures and running builds stand out. */
-	let { status, quiet = false }: { status: BuildStatus; quiet?: boolean } = $props();
+	let { status, quiet = false, label = statusLabel[status] }: { status: BuildStatus; quiet?: boolean; label?: string } = $props();
 
 	const look = {
 		queued: { icon: Clock, class: 'text-muted-foreground' },
@@ -23,5 +23,5 @@
 
 <Badge variant="outline" class={l.class}>
 	<l.icon aria-hidden="true" />
-	{statusLabel[status]}
+	{label}
 </Badge>
