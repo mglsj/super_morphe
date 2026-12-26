@@ -162,8 +162,8 @@
 
 <ConfirmDialog
 	bind:open={removeOpen}
-	title="Delete {removing?.original_name}?"
-	description="Builds already made from it are kept."
+	title="Delete the APK of {removing?.version}?"
+	description="{removing?.original_name} ({removing?.architectures.join(', ')}). Builds already made from it are kept."
 	confirm="Delete"
 	destructive
 	{busy}

@@ -189,6 +189,29 @@ try {
 	await shot('package-change');
 	await page.unroute(selectionApi);
 
+	// A long file name stays inside the dialog, with its buttons in reach.
+	const apksApi = '**/api/apps/1/apks';
+	await page.route(apksApi, async (route) => {
+		const response = await route.fetch();
+		const files = await response.json();
+		files[0].original_name = 'com.example_1.2.3-' + 'c998bd5999db93a9ed65c9'.repeat(8) + '.apkm';
+		await route.fulfill({ response, json: files });
+	});
+	await page.reload();
+	await page.locator('#original-app > summary').click();
+	await page.getByRole('button', { name: /^Delete com\.example_1/ }).click();
+	const confirmDelete = page.getByRole('alertdialog');
+	await confirmDelete.getByText(/^com\.example_1/).waitFor();
+	const fits = await confirmDelete.evaluate((el) => {
+		const box = el.getBoundingClientRect();
+		return el.scrollWidth <= el.clientWidth && [...el.querySelectorAll('*')].every((c) => c.getBoundingClientRect().right <= box.right + 1);
+	});
+	assert.ok(fits, 'a long file name overflows the dialog');
+	await shot('delete-apk');
+	await confirmDelete.getByRole('button', { name: 'Cancel' }).click();
+	await confirmDelete.waitFor({ state: 'hidden' });
+	await page.unroute(apksApi);
+
 	// Failed builds show on the Apps page and at the top of the app's page.
 	const failure = {
 		build_id: 1, profile_id: 1, profile_name: 'Default', version: '20.3.0', abi: 'armeabi-v7a', version_code: 20003001,
