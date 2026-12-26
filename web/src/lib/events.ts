@@ -5,14 +5,15 @@ export type ServerEvent = Event | { type: 'lagged' };
 
 type Handler = (e: ServerEvent) => void;
 
+/** Whether a build may have succeeded or failed: it did, or events were missed. */
+export const mayHaveBuilt = (e: ServerEvent) =>
+	e.type === 'lagged' || (e.type === 'build' && (e.status === 'succeeded' || e.status === 'failed'));
+
 /**
- * Whether an event can change the notifications: the server says so, a build
- * finished (its outcome is recorded with it), or events may have been missed.
+ * Whether an event can change the notifications: the server says so, or a
+ * build finished (its outcome is recorded with it).
  */
-export const touchesNotifications = (e: ServerEvent) =>
-	e.type === 'notifications' ||
-	e.type === 'lagged' ||
-	(e.type === 'build' && (e.status === 'succeeded' || e.status === 'failed'));
+export const touchesNotifications = (e: ServerEvent) => e.type === 'notifications' || mayHaveBuilt(e);
 
 const handlers = new Set<Handler>();
 let source: EventSource | null = null;

@@ -188,6 +188,39 @@ try {
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
 	await shot('package-change');
 	await page.unroute(selectionApi);
+
+	// Failed builds show on the Apps page and at the top of the app's page.
+	const failure = {
+		build_id: 1, profile_id: 1, profile_name: 'Default', version: '20.3.0', abi: 'armeabi-v7a', version_code: 20003001,
+		error: 'could not get ' + 'com.google.android.youtube '.repeat(20), needs_apk: true, apk_ready: false, finished_at: 1700000000
+	};
+	const fail = (failed_builds) => page.route(/\/api\/apps(\/1)?$/, async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		const json = Array.isArray(body) ? body.map((a) => ({ ...a, failed_builds })) : { ...body, failed_builds };
+		await route.fulfill({ response, json });
+	});
+	await fail([failure, { ...failure, build_id: 2, abi: 'arm64-v8a', needs_apk: false }]);
+	await page.goto('/apps');
+	const failedCard = page.locator('a[href="/apps/1"]').filter({ hasText: 'Built with' });
+	await failedCard.getByText('Needs an APK from you').waitFor();
+	await failedCard.getByText('20.3.0, version code 20003001, armeabi-v7a').waitFor();
+	await failedCard.getByText('Last build failed (arm64-v8a)').waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+	await shot('apps-failed');
+	await page.goto('/apps/1');
+	await page.getByText('Needs an APK from you (armeabi-v7a)').waitFor();
+	await page.getByText('Last build failed (arm64-v8a)').waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+	await shot('app-failed');
+	await button('Upload APK').click();
+	await page.getByText('Stored APKs', { exact: true }).waitFor();
+	await page.unroute(/\/api\/apps(\/1)?$/);
+	await fail([{ ...failure, apk_ready: true }]);
+	await page.reload();
+	await page.getByText('The APK is here, try again').waitFor();
+	assert.equal(await button('Upload APK').count(), 0);
+	await page.unroute(/\/api\/apps(\/1)?$/);
 	// Leave it as it was, for the checks that follow.
 	await page.goto('/sources');
 	await page.getByRole('button', { name: 'More for patches' }).click();

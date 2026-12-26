@@ -76,6 +76,28 @@ pub struct AppView {
     pub profiles: Vec<ProfileView>,
     /// Patch bundles from the app's most recent successful build.
     pub last_patches: Option<Vec<BuiltPatch>>,
+    /// Failed builds that no later build made up for, newest first.
+    pub failed_builds: Vec<FailedBuild>,
+}
+
+/// A profile's last build, or its last one for an architecture, that failed.
+#[derive(Debug, Serialize, FromRow, TS)]
+#[ts(export)]
+pub struct FailedBuild {
+    pub build_id: i64,
+    pub profile_id: i64,
+    pub profile_name: String,
+    pub version: Option<String>,
+    /// Set when each architecture gets its own build.
+    pub abi: Option<String>,
+    /// The version code that architecture needs.
+    pub version_code: Option<i64>,
+    pub error: Option<String>,
+    /// It failed because no store had the original APK: the admin must upload it.
+    pub needs_apk: bool,
+    /// That APK has been uploaded since, so trying again should work.
+    pub apk_ready: bool,
+    pub finished_at: Option<i64>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -145,6 +167,36 @@ async fn last_patches(db: &SqlitePool, app_id: i64) -> Result<Option<Vec<BuiltPa
     Ok(Some(patches))
 }
 
+/// Failures still standing. Cancelled builds settle nothing, and neither does
+/// a build for the other architecture. Architectures the profile no longer
+/// builds are left out: no later build could clear them.
+async fn failed_builds(db: &SqlitePool, app_id: i64) -> Result<Vec<FailedBuild>> {
+    Ok(sqlx::query_as(
+        "SELECT b.id AS build_id, p.id AS profile_id, p.name AS profile_name,
+                COALESCE(NULLIF(b.missing_apk, ''), b.app_version, b.target_version) AS version,
+                b.target_abi AS abi, b.target_code AS version_code, b.error,
+                b.missing_apk IS NOT NULL AS needs_apk,
+                b.missing_apk IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM apk_file f WHERE f.app_id = p.app_id
+                    AND (b.missing_apk = '' OR f.version = b.missing_apk)
+                    -- Without a known version code, only a newer file can be the right one.
+                    AND CASE WHEN b.target_code IS NULL THEN f.uploaded_at >= b.finished_at
+                             ELSE f.version_code = b.target_code END) AS apk_ready,
+                b.finished_at
+         FROM build b JOIN profile p ON p.id = b.profile_id
+         WHERE p.app_id = ? AND b.status = 'failed'
+           AND (b.target_abi IS NULL OR EXISTS (SELECT 1 FROM json_each(p.abis) a WHERE a.value = b.target_abi))
+           AND NOT EXISTS (
+             SELECT 1 FROM build n WHERE n.profile_id = b.profile_id AND n.id > b.id
+               AND n.status IN ('succeeded', 'failed')
+               AND (n.target_abi IS b.target_abi OR n.target_abi IS NULL OR b.target_abi IS NULL))
+         ORDER BY b.id DESC",
+    )
+    .bind(app_id)
+    .fetch_all(db)
+    .await?)
+}
+
 #[derive(Debug, Serialize, TS)]
 #[ts(export)]
 pub struct AvailablePackage {
@@ -202,35 +254,40 @@ pub(crate) async fn load(db: &SqlitePool, id: i64) -> Result<App> {
         .ok_or(ApiError::NotFound)
 }
 
-async fn view(db: &SqlitePool, app: App, with_patches: bool) -> Result<AppView> {
+async fn view(db: &SqlitePool, app: App, with_builds: bool) -> Result<AppView> {
     Ok(AppView {
-        last_patches: if with_patches {
+        last_patches: if with_builds {
             last_patches(db, app.id).await?
         } else {
             None
+        },
+        failed_builds: if with_builds {
+            failed_builds(db, app.id).await?
+        } else {
+            vec![]
         },
         profiles: profiles::list_for_app(db, app.id).await?,
         app,
     })
 }
 
-/// Every app with its profiles and last built patches, for the apps page.
+/// Every app with its profiles, last built patches and failures, for the apps page.
 pub async fn list(db: &SqlitePool) -> Result<Vec<AppView>> {
     list_with(db, true).await
 }
 
-/// Every app with its profiles; `last_patches` is left out (None).
+/// Every app with its profiles only: `last_patches` and `failed_builds` are left out.
 pub async fn list_profiles(db: &SqlitePool) -> Result<Vec<AppView>> {
     list_with(db, false).await
 }
 
-async fn list_with(db: &SqlitePool, with_patches: bool) -> Result<Vec<AppView>> {
+async fn list_with(db: &SqlitePool, with_builds: bool) -> Result<Vec<AppView>> {
     let rows: Vec<App> = sqlx::query_as(select_apps!("ORDER BY name COLLATE NOCASE"))
         .fetch_all(db)
         .await?;
     let mut out = Vec::with_capacity(rows.len());
     for app in rows {
-        out.push(view(db, app, with_patches).await?);
+        out.push(view(db, app, with_builds).await?);
     }
     Ok(out)
 }

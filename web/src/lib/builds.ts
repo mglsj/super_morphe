@@ -1,5 +1,6 @@
 import type { BuildStatus } from './api/gen/BuildStatus.js';
 import type { BuildView } from './api/gen/BuildView.js';
+import type { FailedBuild } from './api/gen/FailedBuild.js';
 
 export const isActive = (s: BuildStatus) => s === 'queued' || s === 'running';
 
@@ -31,6 +32,10 @@ export function buildDuration(b: BuildView, now = Date.now()): number | null {
  * enabled profile is public (`/dl/…`, from the downloads list).
  */
 export const downloadUrl = (b: BuildView) => (b.artifact_name ? `/api/builds/${b.id}/apk` : null);
+
+/** The original APK a failed build needs: `1.2.3, version code 45, arm64-v8a`. */
+export const neededApk = (f: FailedBuild) =>
+	[f.version, f.version_code !== null ? `version code ${f.version_code}` : null, f.abi].filter(Boolean).join(', ');
 
 /** File types the server accepts as an original APK. */
 export const APK_EXTENSIONS = ['.apk', '.apkm', '.xapk', '.apks'];

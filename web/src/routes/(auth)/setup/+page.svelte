@@ -1,4 +1,5 @@
 <script lang="ts">
+	import logo from '#lib/assets/logo.svg';
 	import { goto } from '$app/navigation';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -35,6 +36,7 @@
 <div class="grid gap-6">
 	<Card.Root>
 		<Card.Header>
+			<img src={logo} alt="" class="mb-2 size-12" />
 			<Card.Title class="text-xl">Welcome to SuperMorphe</Card.Title>
 			<Card.Description>Create the admin account. You'll use it to manage apps, patches and builds.</Card.Description>
 		</Card.Header>

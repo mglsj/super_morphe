@@ -123,6 +123,73 @@ async fn app_cards_use_last_success_and_compare_patch_releases() {
 }
 
 #[tokio::test]
+async fn apps_show_failures_until_a_later_build_settles_them() {
+    let (t, c, app, p) = ready(patches()).await;
+    let (db, c, t) = (&t.state.db, &c, &t);
+    let add = async |status: &str, abi: Option<&str>, code: Option<i64>, missing: Option<&str>| {
+        sqlx::query(
+            "INSERT INTO build(profile_id, trigger, status, target_version, target_abi, target_code, missing_apk,
+                               error, queued_at, finished_at)
+             VALUES (?, 'manual', ?, '20.3.0', ?, ?, ?, 'no store has it', unixepoch(), unixepoch())",
+        )
+        .bind(p)
+        .bind(status)
+        .bind(abi)
+        .bind(code)
+        .bind(missing)
+        .execute(db)
+        .await
+        .unwrap()
+        .last_insert_rowid()
+    };
+    let failed = async || {
+        let one = t.call("GET", &format!("/api/apps/{app}"), None, Some(c)).await.body;
+        let all = t.call("GET", "/api/apps", None, Some(c)).await.body;
+        assert_eq!(all[0]["failed_builds"], one["failed_builds"], "both pages agree");
+        one["failed_builds"].as_array().unwrap().clone()
+    };
+    assert!(failed().await.is_empty());
+
+    // The ARMv7 half fails; the cancelled or successful ARM64 half doesn't settle it.
+    let (v7, v8) = (Some("armeabi-v7a"), Some("arm64-v8a"));
+    let id = add("failed", v7, Some(20003001), Some("20.3.0")).await;
+    add("cancelled", v8, Some(20003002), None).await;
+    add("succeeded", v8, Some(20003002), None).await;
+    add("queued", v7, Some(20003001), None).await;
+    let list = failed().await;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["build_id"], id);
+    assert_eq!(list[0]["version"], "20.3.0");
+    assert_eq!(list[0]["version_code"], 20003001);
+    assert_eq!(list[0]["abi"], "armeabi-v7a");
+    assert_eq!(list[0]["error"], "no store has it");
+    assert_eq!(
+        (&list[0]["needs_apk"], &list[0]["apk_ready"]),
+        (&json!(true), &json!(false))
+    );
+
+    // Another build of the same version isn't the APK it needs.
+    for (code, ready) in [(20003009, false), (20003001, true)] {
+        let file = json!({"packageName": YOUTUBE, "versionName": "20.3.0", "versionCode": code, "abi": "armeabi-v7a"});
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let up = t.upload(&format!("/api/apps/{app}/apks"), "a.apk", &bytes, c).await;
+        assert_eq!(up.status, StatusCode::OK, "{:?}", up.body);
+        assert_eq!(failed().await[0]["apk_ready"], ready);
+    }
+
+    add("succeeded", v7, Some(20003001), None).await;
+    assert!(failed().await.is_empty(), "the same architecture built");
+
+    // An architecture the profile stopped building no longer matters.
+    add("failed", v7, None, None).await;
+    assert_eq!(failed().await[0]["needs_apk"], false);
+    let only_v8 = json!({"abis": ["arm64-v8a"]});
+    t.call("PATCH", &format!("/api/profiles/{p}"), Some(only_v8), Some(c))
+        .await;
+    assert!(failed().await.is_empty());
+}
+
+#[tokio::test]
 async fn builds_the_target_version_and_serves_it() {
     let (t, c, _, p) = ready(patches()).await;
     let save = json!({"sources": [{"source_id": 1, "bundle_version": "v1", "selected": ["Hide ads"],

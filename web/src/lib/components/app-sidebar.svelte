@@ -4,7 +4,7 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AddAppDialog from './apps/add-app-dialog.svelte';
-	import Layers from '@lucide/svelte/icons/layers';
+	import logo from '#lib/assets/logo.svg';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { api } from '#lib/api/client.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
@@ -50,7 +50,7 @@
 <Sidebar.Root variant="inset" collapsible="icon">
 	<Sidebar.Header class="h-14 flex-row items-center gap-2">
 		<a href="/" aria-label="SuperMorphe" class="flex items-center gap-2 text-lg font-semibold tracking-tight">
-			<span class="bg-primary text-primary-foreground grid size-8 place-items-center rounded-lg"><Layers class="size-5" /></span>
+			<img src={logo} alt="" class="size-8 shrink-0" />
 			<span class="group-data-[collapsible=icon]:hidden">SuperMorphe</span>
 		</a>
 		<Button

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+	<title>SuperMorphe</title>
+	<defs>
+		<linearGradient id="tile" x1="40" y1="472" x2="472" y2="40" gradientUnits="userSpaceOnUse">
+			<stop stop-color="#1b3fae" />
+			<stop offset="1" stop-color="#0aa5a0" />
+		</linearGradient>
+		<!-- One S, cut in two by a curve: each mask keeps one side of it, less half the gap. -->
+		<mask id="over" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+			<path fill="#fff" stroke="#000" stroke-width="20" d="M-40-40V298H200C262 304 344 318 400 412L560-40Z" />
+		</mask>
+		<mask id="under" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+			<path fill="#fff" stroke="#000" stroke-width="20" d="M-40 560V280H200C262 304 344 318 400 412L560 560Z" />
+		</mask>
+		<path id="s" d="M356 170C334 130 300 110 254 110C198 110 158 141 158 184C158 280 354 232 354 328C354 371 314 402 258 402C212 402 178 382 156 342" />
+	</defs>
+	<path fill="url(#tile)" d="M146 0H366C447 0 512 65 512 146V366C512 447 447 512 366 512H146C65 512 0 447 0 366V146C0 65 65 0 146 0Z" />
+	<g fill="none" stroke-width="86" stroke-linecap="round">
+		<use href="#s" stroke="#7ff0dc" mask="url(#under)" />
+		<use href="#s" stroke="#fff" mask="url(#over)" />
+	</g>
+</svg>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import logo from '#lib/assets/logo.svg';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -22,6 +23,7 @@
 
 <Card.Root>
 	<Card.Header>
+		<img src={logo} alt="" class="mb-2 size-12" />
 		<Card.Title class="text-xl">SuperMorphe</Card.Title>
 		<Card.Description>Sign in to manage your patched apps.</Card.Description>
 	</Card.Header>

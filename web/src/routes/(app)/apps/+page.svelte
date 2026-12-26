@@ -4,12 +4,27 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import AddAppDialog from '#lib/components/apps/add-app-dialog.svelte';
 	import AppIcon from '#lib/components/apps/app-icon.svelte';
+	import { api } from '#lib/api/client.js';
+	import { neededApk } from '#lib/builds.js';
+	import { mayHaveBuilt, onServerEvent } from '#lib/events.js';
 	import { plural } from '#lib/format.js';
+	import { withToast } from '#lib/toast.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import Check from '@lucide/svelte/icons/check';
+	import CircleX from '@lucide/svelte/icons/circle-x';
+	import FileUp from '@lucide/svelte/icons/file-up';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 
 	let { data } = $props();
+	let apps = $derived(data.apps);
+
+	$effect(() =>
+		onServerEvent(async (e) => {
+			if (!mayHaveBuilt(e)) return;
+			const fresh = await withToast(() => api().apps());
+			if (fresh) apps = fresh;
+		})
+	);
 </script>
 
 <div class="mx-auto grid max-w-5xl gap-6">
@@ -17,9 +32,9 @@
 		{#snippet actions()}<AddAppDialog />{/snippet}
 	</PageHeader>
 
-	{#if data.apps.length}
+	{#if apps.length}
 		<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-			{#each data.apps as app (app.id)}
+			{#each apps as app (app.id)}
 				<Item.Root variant="outline" class="hover:border-section/50 transition-colors min-w-0 content-start">
 					{#snippet child({ props })}
 					<a {...props} href="/apps/{app.id}">
@@ -46,6 +61,24 @@
 							<span class="text-muted-foreground">{app.last_patches ? 'Built, patch version unknown' : 'Not built yet'}</span>
 						{/each}
 					</div>
+					{#each app.failed_builds as f (f.build_id)}
+						{@const apk = neededApk(f)}
+						<div class={['flex w-full min-w-0 items-start gap-2 rounded-md p-2 text-xs', f.needs_apk ? 'bg-warning/10' : 'bg-destructive/10']}>
+							{#if f.needs_apk}
+								<FileUp class="text-warning mt-px size-3.5 shrink-0" />
+								<div class="min-w-0">
+									<div class="text-warning font-medium">{f.apk_ready ? 'APK uploaded, ready to try again' : 'Needs an APK from you'}</div>
+									{#if apk}<div class="wrap-anywhere">{apk}</div>{/if}
+								</div>
+							{:else}
+								<CircleX class="text-destructive mt-px size-3.5 shrink-0" />
+								<div class="min-w-0">
+									<div class="text-destructive font-medium">Last build failed{f.abi ? ` (${f.abi})` : ''}</div>
+									{#if f.error}<div class="line-clamp-2 wrap-anywhere">{f.error}</div>{/if}
+								</div>
+							{/if}
+						</div>
+					{/each}
 				</a>
 					{/snippet}
 				</Item.Root>

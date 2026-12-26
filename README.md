@@ -1,3 +1,5 @@
+<img src="web/src/lib/assets/logo.svg" alt="" width="96">
+
 # SuperMorphe
 
 Your own server for patched Android apps. It downloads an app's APK, patches it with [Morphe](https://github.com/MorpheApp), and hands the result to your phones as normal app updates. New patch release or new app version? It rebuilds on its own.
@@ -7,6 +9,7 @@ Your own server for patched Android apps. It downloads an app's APK, patches it 
 - **Pick patches your way.** A full patch selector with options, per-app build profiles and live build logs.
 - **Updates on your phone.** A signed F-Droid repo (F-Droid, Droid-ify, Neo Store) and Obtainium support, both with QR codes.
 - **Stays current.** Checks for new patches and app versions every few hours and rebuilds what changed.
+- **Says what it needs.** A failed build shows on the Apps page and on the app's own page. When no store has the right APK, it names the exact version, version code and architecture to upload.
 - **[Notifications and MCP](docs/activity.md).** Follow build failures, missing APKs and updates. Optionally grant agents scoped access to diagnostics and build actions.
 - **Yours to keep.** One admin account, encrypted secrets, exportable signing keys, one-file backup and restore.
 
@@ -55,7 +58,7 @@ Scheduled checks, **Check now**, and opening **Settings** download and activate 
 
 ### Facebook and other apps with separate ARM builds
 
-When the selected patches specify distinct ARM64 and ARMv7 version codes, **Build** queues one job per enabled ARM architecture. Use the profile's Build button without choosing a specific APK. Each job checks stored files and then the configured stores for its exact code. If a store lacks one build, the other can still publish. Upload the missing code from APKMirror or let the next automatic check retry it.
+When the selected patches specify distinct ARM64 and ARMv7 version codes, **Build** queues one job per enabled ARM architecture. Use the profile's Build button without choosing a specific APK. Each job checks stored files and then the configured stores for its exact code. If a store lacks one build, the other can still publish. The app's page then says which one is missing: upload it from APKMirror and press **Try again**, or let the next automatic check retry it. If none of your phones need that architecture, turn it off under **Version and phones**.
 
 Automatic checks queue a build only when its exact APK is stored or offered by a store; otherwise a notification names the version code that is missing. A stored APK of the right version but the wrong code is never used for patches that need a specific one.
 
@@ -112,7 +115,7 @@ Keep the folder you cloned into: Compose names the data volume after it. If you 
 docker compose exec -e SUPERMORPHE_NEW_PASSWORD='new-password' supermorphe supermorphe reset-admin
 ```
 
-**Build failed?** The log on the build page says why. The usual causes are no APK for the target version (upload one), too little memory (`JAVA_MEMORY`), or a patch bundle that doesn't support that app version yet.
+**Build failed?** The app's page shows the reason at the top, with a button to try again; the log on the build page has the details. The usual causes are no APK for the target version (upload one), too little memory (`JAVA_MEMORY`), or a patch bundle that doesn't support that app version yet.
 
 ## Development
 

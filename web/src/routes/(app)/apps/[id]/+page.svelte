@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -10,6 +10,7 @@
 	import AppIcon from '#lib/components/apps/app-icon.svelte';
 	import Disclosure from '#lib/components/app/disclosure.svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import FailedBuild from '#lib/components/apps/failed-build.svelte';
 	import PackageChange from '#lib/components/apps/package-change.svelte';
 	import ProfileSources from '#lib/components/apps/profile-sources.svelte';
 	import ProfileSettings from '#lib/components/apps/profile-settings.svelte';
@@ -27,6 +28,7 @@
 	import { plural } from '#lib/format.js';
 	import { selectionStats } from '#lib/selection.js';
 	import { isActive } from '#lib/builds.js';
+	import { mayHaveBuilt, onServerEvent } from '#lib/events.js';
 	import { _RECENT } from './+page.js';
 	import type { ProfileView } from '#lib/api/gen/ProfileView.js';
 	import type { ProfileSelection } from '#lib/api/gen/ProfileSelection.js';
@@ -82,6 +84,28 @@
 		if (b) builds = [b, ...builds.filter((x) => x.id !== b.id)];
 		starting = null;
 	}
+
+	/** A failed build again: for the same architecture, with the APKs there are now. */
+	async function retry(id: number) {
+		const b = await withToast(() => api().rebuild(id), 'Build queued');
+		if (b) builds = [b, ...builds.filter((x) => x.id !== b.id)];
+	}
+
+	async function showOriginal() {
+		originalOpen = true;
+		await tick();
+		document.getElementById('original-app')?.scrollIntoView({ block: 'start' });
+	}
+
+	// The failures at the top change when a build finishes.
+	$effect(() => {
+		const id = data.app.id;
+		return onServerEvent(async (e) => {
+			if (!mayHaveBuilt(e)) return;
+			const fresh = await withToast(() => api().app(id));
+			if (fresh && data.app.id === id) app = fresh;
+		});
+	});
 
 	let deleteApp = $state(false);
 	let deleteProfile = $state<ProfileView | null>(null);
@@ -153,6 +177,17 @@
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
 	</div>
+
+	{#each app.failed_builds as f (f.build_id)}
+		<FailedBuild
+			failed={f}
+			packageName={data.app.package_name}
+			showProfile={selections.length > 1}
+			busy={builds.some((b) => b.profile_id === f.profile_id && isActive(b.status))}
+			onupload={showOriginal}
+			onretry={() => retry(f.build_id)}
+		/>
+	{/each}
 
 	<Tabs.Root value={tab} onValueChange={selectTab}>
 		<div class="flex flex-wrap items-center justify-between gap-3">
@@ -292,7 +327,7 @@
 		{/each}
 	</Tabs.Root>
 
-	<Disclosure flush icon={FileBox} title="Original app" summary={original} bind:open={originalOpen}>
+	<Disclosure id="original-app" flush icon={FileBox} title="Original app" summary={original} bind:open={originalOpen}>
 		{#snippet badge()}
 			{#if needsApk}
 				<Badge variant="outline" class="border-warning/40 text-warning"><TriangleAlert /> Needs an APK</Badge>
