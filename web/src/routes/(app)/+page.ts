@@ -10,5 +10,5 @@ export async function load({ fetch }) {
 		client.keystore(),
 		client.apps()
 	]);
-	return { builds, keystore, appCount: apps.length, profileCount: apps.reduce((n, app) => n + app.profiles.length, 0) };
+	return { builds, keystore, apps };
 }

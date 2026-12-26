@@ -632,7 +632,7 @@ async fn build(job: &Job, outcome: &mut Outcome) -> anyhow::Result<()> {
         })
         .collect();
     if sources.is_empty() {
-        bail!("none of the profile's patch sources is on, has this app chosen and has its bundle downloaded");
+        bail!("none of the profile's patch sources is on, has this app chosen and has its patches downloaded");
     }
     let planned = plan::plan(&sources, &package, &apk.version, apk.version_code, rules);
     for name in &planned.skipped {

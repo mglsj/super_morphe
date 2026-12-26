@@ -100,11 +100,17 @@
 	// The failures at the top change when a build finishes.
 	$effect(() => {
 		const id = data.app.id;
-		return onServerEvent(async (e) => {
+		// After leaving the page, `data` is the next page's: don't read it when a late answer comes.
+		let current = true;
+		const off = onServerEvent(async (e) => {
 			if (!mayHaveBuilt(e)) return;
 			const fresh = await withToast(() => api().app(id));
-			if (fresh && data.app.id === id) app = fresh;
+			if (fresh && current) app = fresh;
 		});
+		return () => {
+			current = false;
+			off();
+		};
 	});
 
 	let deleteApp = $state(false);
@@ -182,6 +188,7 @@
 		<FailedBuild
 			failed={f}
 			packageName={data.app.package_name}
+			abi={selections.find((s) => s.profile.id === f.profile_id)?.profile.abis[0]}
 			showProfile={selections.length > 1}
 			busy={builds.some((b) => b.profile_id === f.profile_id && isActive(b.status))}
 			onupload={showOriginal}
@@ -250,7 +257,7 @@
 					{/if}
 					{#if c.missingBundles.length}
 						<Card.Footer class="text-muted-foreground border-t text-sm">
-							No bundle downloaded yet for {c.missingBundles.join(', ')}. Refresh it on the
+							No patches downloaded yet for {c.missingBundles.join(', ')}. Refresh it on the
 							<a class="underline" href="/sources">Patch sources</a> page.
 						</Card.Footer>
 					{/if}
@@ -341,6 +348,7 @@
 			<ApkFiles
 				appId={data.app.id}
 				packageName={data.app.package_name}
+				abi={app.profiles[0]?.abis[0]}
 				bind:files={apks}
 				{targets}
 				{offered}

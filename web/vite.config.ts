@@ -13,7 +13,8 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			// SPA: every unknown path falls back to index.html, served by the Rust server.
-			adapter: adapter({ fallback: 'index.html' })
+			// Compressed copies of every file too, so the server needn't make them.
+			adapter: adapter({ fallback: 'index.html', precompress: true })
 		})
 	],
 	server: {

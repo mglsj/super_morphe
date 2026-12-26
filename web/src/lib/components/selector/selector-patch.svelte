@@ -56,12 +56,12 @@
 	});
 </script>
 
-<div class={['grid gap-1 px-4 py-3', !(selected && !skipped) && 'opacity-75']}>
+<div class="grid gap-1 px-4 py-3">
 	<div class="flex items-start gap-3">
 		<Checkbox {id} checked={selected && !skipped} disabled={skipped} onCheckedChange={ontoggle} class="mt-0.5" />
 		<div class="grid min-w-0 flex-1 gap-1">
 			<div class="flex flex-wrap items-center gap-1.5">
-				<label for={id} class="cursor-pointer leading-tight font-medium">{info.name}</label>
+				<label for={id} class={['cursor-pointer leading-tight font-medium', !(selected && !skipped) && 'text-muted-foreground']}>{info.name}</label>
 				{#if patch.is_new}<Badge class="bg-info text-info-foreground">New</Badge>{/if}
 				{#if !info.default}
 					<Badge variant="outline" class="border-warning/40 text-warning">Off by default</Badge>

@@ -97,6 +97,22 @@ try {
 	}
 
 	await page.locator('[data-slot="breadcrumb-page"]').filter({ hasText: 'Patches' }).waitFor();
+	// Each page names itself in the tab and at the top.
+	for (const [path, title] of [
+		['/', 'Dashboard'], ['/apps/1', 'YouTube · Apps'], ['/builds/1', 'Build #1 · Builds'], ['/settings', 'Settings'],
+		['/apps/99', 'Not found'], ['/nowhere', 'Not found'], ['/downloads', 'Downloads'], [selector, 'Patches · YouTube · Apps']
+	]) {
+		const expected = errors.length;
+		await page.goto(path);
+		await page.waitForFunction((t) => document.title === t, title + ' · SuperMorphe');
+		if (title !== 'Not found') continue;
+		await page.getByRole('heading', { level: 1, name: path === '/nowhere' ? 'Page not found' : 'App not found' }).waitFor();
+		await page.getByRole('link', { name: 'Go to the home page' }).waitFor();
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+		await shot(path === '/nowhere' ? 'not-found' : 'app-not-found');
+		// Asking for what isn't there is the point here.
+		errors.splice(0, errors.length, ...errors.filter((e, i) => i < expected || !e.startsWith('404 /api/apps/99')));
+	}
 	const patchSearch = page.getByLabel('Search patches', { exact: true });
 	await patchSearch.fill('Wildcard');
 	await page.getByRole('checkbox', { name: 'Hide ads' }).waitFor({ state: 'hidden' });
@@ -231,8 +247,18 @@ try {
 	await failedCard.getByText('Last build failed (arm64-v8a)').waitFor();
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
 	await shot('apps-failed');
+	// The dashboard says which app needs something, not just how many builds failed.
+	await page.goto('/');
+	const attention = page.getByRole('region', { name: 'Needs attention' });
+	await attention.locator('a[href="/apps/1"]').getByText('Needs an APK from you').waitFor();
+	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+	await shot('dashboard-failed');
 	await page.goto('/apps/1');
 	await page.getByText('Needs an APK from you (armeabi-v7a)').waitFor();
+	assert.equal(
+		await page.getByRole('link', { name: 'Find it on APKMirror' }).getAttribute('href'),
+		'/api/apkmirror/com.google.android.youtube?version=20.3.0&abi=armeabi-v7a&code=20003001'
+	);
 	await page.getByText('Last build failed (arm64-v8a)').waitFor();
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
 	await shot('app-failed');
@@ -286,6 +312,7 @@ try {
 	const addDialog = page.getByRole('dialog', { name: 'Add app' });
 	await addDialog.waitFor();
 	const search = addDialog.getByRole('combobox');
+	assert.equal(await search.getAttribute('aria-controls'), await addDialog.getByRole('listbox').getAttribute('id'));
 	await search.fill('com.example.custom');
 	await addDialog.getByRole('option', { name: /Add com.example.custom/ }).waitFor();
 	await search.fill('');
@@ -304,9 +331,25 @@ try {
 	await copyFrom.selectOption('1');
 	assert.equal(await copyFrom.inputValue(), '1');
 	await page.keyboard.press('Escape');
+	// The app page asks for the app again when the build ends; the answer may come after leaving it.
+	let answer;
+	const left = new Promise((r) => (answer = r));
+	const appApi = /\/api\/apps\/1$/;
+	await page.route(appApi, async (route) => {
+		await left;
+		await route.continue();
+	});
+	const asked = page.waitForRequest(appApi);
 	await button('Build').click();
+	await asked;
 	await page.locator('a[href="/builds/2"]').first().click();
 	await page.getByText('Succeeded', { exact: true }).first().waitFor();
+	await page.getByRole('heading', { name: 'Build #2' }).waitFor();
+	const late = page.waitForResponse(appApi);
+	answer();
+	await (await late).finished();
+	await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+	await page.unroute(appApi);
 	if (width < 768) await button('Menu').click();
 	await button('Account menu').click();
 	const beforeSignOut = errors.length;

@@ -14,6 +14,8 @@
 	import Plus from '@lucide/svelte/icons/plus';
 
 	let { sidebar = false }: { sidebar?: boolean } = $props();
+	const uid = $props.id();
+	const listId = uid + '-apps';
 	let open = $state(false);
 	let query = $state('');
 	let available = $state<AvailablePackage[] | null>(null);
@@ -80,11 +82,12 @@
 		<Command.Root shouldFilter={false} class="min-w-0">
 			<Command.Input placeholder="Search or enter a package name"
 					aria-label="Search apps or enter a package name"
+					aria-controls={listId}
 					enterkeyhint="search"
 					{...identifier}
 					bind:value={query}
 				/>
-			<Command.List aria-label="Available apps">
+			<Command.List id={listId} aria-label="Available apps">
 				{#if available === null && !error}
 					{#each [1, 2, 3] as i (i)}<Skeleton class="h-14 w-full" />{/each}
 				{:else}
@@ -124,7 +127,7 @@
 							<p class="text-muted-foreground py-6 text-center text-sm">
 								{available?.length
 									? 'No match. Type a full package name to add it anyway.'
-									: 'No patch bundles downloaded yet. Refresh a patch source first, or type a package name.'}
+									: 'No patches downloaded yet. Refresh a patch source first, or type a package name.'}
 							</p>
 						{/if}
 					{/each}
@@ -132,9 +135,9 @@
 			</Command.List>
 		</Command.Root>
 		{#if query.trim() && shown.length === 0}
-			<!-- None of the downloaded bundles patches it: a community bundle may. -->
+			<!-- None of the sources added patches it: a community one may. -->
 			<div class="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm">
-				<span>No bundle here patches it?</span>
+				<span>None of your patch sources has it?</span>
 				<CommunityPatches search={query.trim()} size="sm" label="Search community patches" />
 			</div>
 		{/if}

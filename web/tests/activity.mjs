@@ -10,7 +10,9 @@ export async function checkActivity(page, width) {
 		}
 	};
 	const noOverflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
-	await button('Notifications').click();
+	// The unread count is part of the name, for those who can't see the badge.
+	await page.getByRole('button', {name: /^Notifications, \d+ unread$/}).click();
+	await page.getByRole('dialog', {name: 'Notifications'}).waitFor();
 	const all = page.getByRole('link', {name: 'View all notifications'});
 	await all.waitFor();
 	await page.getByText('Signing key needs a backup').first().waitFor();
@@ -85,7 +87,11 @@ export async function checkActivity(page, width) {
 	await toggle.click();
 	await button('Create agent token').waitFor({state:'hidden'});
 	await page.locator('#notifications > summary').click();
-	await button('Save preferences').click();
-	await page.getByText('Preferences saved').first().waitFor();
+	const save = page.locator('#notifications').getByRole('button', {name: 'Save', exact: true});
+	assert.equal(await save.isDisabled(), true);
+	await page.getByLabel('Successful builds').click();
+	await save.click();
+	await page.getByText('Saved', {exact: true}).first().waitFor();
+	assert.equal(await save.isDisabled(), true);
 	await page.goto('/');
 }

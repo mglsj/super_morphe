@@ -1,12 +1,16 @@
 use axum::{
     Router,
     extract::Request,
-    http::{HeaderValue, header},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Version, header},
     middleware::{self, Next},
     response::Response,
     routing::get,
 };
 use tower_http::{
+    compression::{
+        CompressionLayer,
+        predicate::{Predicate, SizeAbove},
+    },
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
@@ -17,7 +21,12 @@ use crate::{AppState, api};
 /// `index.html` as the fallback for client-side routes.
 pub fn router(state: AppState) -> Router {
     let web_dir = &state.config.web_dir;
-    let spa = ServeDir::new(web_dir).fallback(ServeFile::new(web_dir.join("index.html")));
+    // The web build puts compressed copies next to its files.
+    let spa = ServeDir::new(web_dir).precompressed_br().precompressed_gzip().fallback(
+        ServeFile::new(web_dir.join("index.html"))
+            .precompressed_br()
+            .precompressed_gzip(),
+    );
     let spa = Router::new()
         .fallback_service(spa)
         .layer(middleware::from_fn(web_cache));
@@ -33,7 +42,9 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .nest(
             "/api",
-            api::router().layer(middleware::from_fn_with_state(state.clone(), activity)),
+            api::router()
+                .layer(middleware::from_fn_with_state(state.clone(), activity))
+                .layer(CompressionLayer::new().compress_when(SizeAbove::new(1024).and(is_json))),
         )
         .route("/dl/{id}/{name}", get(api::builds::download_file))
         .route("/repo/{name}", get(api::repo::file))
@@ -42,6 +53,13 @@ pub fn router(state: AppState) -> Router {
         .fallback_service(spa)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Only data is worth compressing: APKs and icons already are, and events must
+/// reach the browser one by one.
+fn is_json(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE);
+    kind.is_some_and(|v| v.as_bytes().starts_with(b"application/json"))
 }
 
 async fn activity(axum::extract::State(s): axum::extract::State<AppState>, req: Request, next: Next) -> Response {

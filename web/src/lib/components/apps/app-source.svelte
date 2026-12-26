@@ -49,13 +49,15 @@
 	let forgetOpen = $state(false);
 	let busy = $state(false);
 
+	/** The architecture to look for: the first one any profile builds. */
+	const abi = $derived(app.profiles[0]?.abis[0]);
 	const usesStores = $derived(app.apk_source !== 'upload');
 	const relevant = $derived(
 		versions.versions.filter((v) => v.patch_count > 0 || v.stored || targets.includes(v.version))
 	);
 	const shown = $derived(showAll ? versions.versions : relevant);
 	/**
-	 * The version to look for on APKMirror: the bundle's recommended one while it isn't
+	 * The version to look for on APKMirror: the patches' recommended one while it isn't
 	 * stored (it's the one worth getting), else the target when all profiles share one.
 	 */
 	const recommended = $derived(versions.versions.find((v) => v.recommended && !v.stored)?.version ?? null);
@@ -125,7 +127,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				href={apkMirrorUrl(app.package_name, mirrorVersion)}
+				href={apkMirrorUrl(app.package_name, mirrorVersion, abi)}
 				target="_blank"
 				rel="noopener noreferrer"
 			>
@@ -199,7 +201,7 @@
 										variant="ghost"
 										size="xs"
 										class="-mr-2"
-										href={apkMirrorUrl(app.package_name, v.version)}
+										href={apkMirrorUrl(app.package_name, v.version, abi)}
 										target="_blank"
 										rel="noopener noreferrer"
 										aria-label="Find {v.version} on APKMirror"

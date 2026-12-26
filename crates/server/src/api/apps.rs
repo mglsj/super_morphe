@@ -1,8 +1,8 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::header,
-    response::IntoResponse,
+    response::{IntoResponse, Redirect},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use crate::{
     error::{ApiError, ApiResult},
     icons,
     profiles::{self, ProfileView},
+    stores::apkmirror,
     versions::{self, AppVersions},
 };
 
@@ -130,4 +131,37 @@ pub async fn icon(
         ],
         icon.bytes,
     ))
+}
+
+/// The build to find on APKMirror.
+#[derive(Deserialize)]
+pub struct WantedBuild {
+    version: String,
+    abi: String,
+    code: Option<i64>,
+}
+
+/// `/api/apkmirror/<package>`: sends the browser to APKMirror's page for the
+/// exact build, or to its search when the page isn't known.
+pub async fn apkmirror(
+    _: AdminSession,
+    State(state): State<AppState>,
+    Path(package): Path<String>,
+    Query(wanted): Query<WantedBuild>,
+) -> ApiResult<impl IntoResponse> {
+    let WantedBuild { version, abi, code } = wanted;
+    if !apps::valid_package_name(&package) || version.len() > 100 || abi.len() > 20 {
+        return Err(ApiError::NotFound);
+    }
+    let found = state
+        .services
+        .stores
+        .apkmirror_page(&package, &version, &abi, code)
+        .await;
+    let page = found.unwrap_or_else(|e| {
+        tracing::warn!(error=?e, package, "could not look up the APKMirror page");
+        None
+    });
+    let target = page.unwrap_or_else(|| apkmirror::search_url(&package, &version));
+    Ok(([(header::CACHE_CONTROL, "no-store")], Redirect::to(&target)))
 }

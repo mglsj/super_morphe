@@ -30,7 +30,7 @@
 
 <Disclosure icon={DatabaseBackup} title="Backup" summary="Download everything needed to set up a new server">
 	<div class="flex flex-wrap items-start justify-between gap-3">
-		<p class="text-muted-foreground min-w-60 flex-1">Everything needed to set this server up again: apps, profiles, patch choices, sources and their bundles,
+		<p class="text-muted-foreground min-w-60 flex-1">Everything needed to set this server up again: apps, profiles, patch choices, sources and their patches,
 			uploaded option files, the signing keys and the Google Play account. APKs and build files are left out; they
 			are downloaded and built again. Restore it on the setup page of a new server.</p>
 	</div>

@@ -5,7 +5,7 @@ export async function load({ fetch, params }) {
 	try {
 		return { bundle: await api(fetch).bundle(Number(params.id)) };
 	} catch (e: unknown) {
-		if (e instanceof ApiError && e.status === 404) error(404, 'This source has no downloaded bundle yet.');
+		if (e instanceof ApiError && e.status === 404) error(404, 'This source has no downloaded patches yet.');
 		throw e;
 	}
 }

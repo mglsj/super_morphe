@@ -34,7 +34,21 @@
 		{ apps: 'apps', sources: 'sources', builds: 'builds', settings: 'settings' }[page.url.pathname.split('/')[1]] ?? 'home'
 	);
 	const parts = $derived(page.url.pathname.split('/'));
-	const detail = $derived(parts[3] === 'profiles' ? 'Patches' : parts[2] ? (page.data.app?.name ?? '#' + parts[2]) : null);
+	/** Where the page is, outermost first; all but the last are links. */
+	const crumbs = $derived.by((): { label: string; href?: string }[] => {
+		const top = { label: section, href: '/' + parts[1] };
+		if (page.error) return [{ label: page.status === 404 ? 'Not found' : 'Error' }];
+		if (!parts[2]) return [top];
+		if (parts[1] === 'builds') return [top, { label: 'Build #' + parts[2] }];
+		if (parts[1] === 'sources') {
+			const bundle = page.data.bundle;
+			return [top, { label: bundle?.manifest?.name ?? bundle?.source.name ?? '#' + parts[2] }];
+		}
+		const app = page.data.app ?? page.data.selection?.app;
+		const name = { label: app?.name ?? '#' + parts[2], href: '/apps/' + parts[2] };
+		return parts[3] === 'profiles' ? [top, name, { label: 'Patches' }] : [top, name];
+	});
+	const title = $derived([...crumbs.map((c) => c.label).reverse(), 'SuperMorphe'].join(' · '));
 	// On the root, so dialogs and menus (rendered outside the page) get it too.
 	$effect(() => {
 		document.documentElement.dataset.section = hue;
@@ -80,6 +94,8 @@
 	});
 </script>
 
+<svelte:head><title>{title}</title></svelte:head>
+
 <Sidebar.Provider bind:open class="h-dvh min-h-0 overflow-hidden" style="--sidebar-width: 17rem;">
 	<AppSidebar username={data.me.username} />
 	<Sidebar.Inset class="min-h-0 min-w-0 overflow-hidden">
@@ -87,13 +103,21 @@
 			<Sidebar.Trigger aria-label="Menu" class="-ml-2 size-10 md:hidden" />
 			<Sidebar.Trigger aria-label="Toggle sidebar" aria-expanded={open} class="-ml-1 hidden md:inline-flex" />
 			<Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
-			<Breadcrumb.Root class="flex-1">
-				<Breadcrumb.List>
-					{#if detail}
-						<Breadcrumb.Item><Breadcrumb.Link href={'/' + parts[1]}>{section}</Breadcrumb.Link></Breadcrumb.Item>
-						<Breadcrumb.Separator />
-					{/if}
-					<Breadcrumb.Item><Breadcrumb.Page class="font-medium">{detail ?? section}</Breadcrumb.Page></Breadcrumb.Item>
+			<Breadcrumb.Root class="min-w-0 flex-1">
+				<Breadcrumb.List class="flex-nowrap">
+					{#each crumbs as crumb, i (i)}
+						{#if i < crumbs.length - 1}
+							<!-- Section names stay whole; an app's or source's name gives way. -->
+							<Breadcrumb.Item class={i ? 'min-w-0' : 'shrink-0'}>
+								<Breadcrumb.Link href={crumb.href} class="truncate py-1">{crumb.label}</Breadcrumb.Link>
+							</Breadcrumb.Item>
+							<Breadcrumb.Separator />
+						{:else}
+							<Breadcrumb.Item class={i === 1 ? 'min-w-0' : 'shrink-0'}>
+								<Breadcrumb.Page class="truncate font-medium">{crumb.label}</Breadcrumb.Page>
+							</Breadcrumb.Item>
+						{/if}
+					{/each}
 				</Breadcrumb.List>
 			</Breadcrumb.Root>
 			<NotificationBell />

@@ -10,6 +10,14 @@ export type BuildView = { id: number, profile_id: number, profile_name: string, 
  */
 target_version: string | null, 
 /**
+ * Set when each architecture gets its own build.
+ */
+target_abi: string | null, 
+/**
+ * The original's version code that architecture needs.
+ */
+target_code: number | null, 
+/**
  * The patched APK's version code: the original's, raised for rebuilds.
  */
 version_code: number | null, plan: BuildPlan | null, tool_version: string | null, report: PatchReport | null, error: string | null, 

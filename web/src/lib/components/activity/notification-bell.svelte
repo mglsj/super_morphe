@@ -34,7 +34,7 @@
 </script>
 
 {#snippet trigger(props: Record<string, unknown>)}
-	<Button {...props} variant="ghost" size="icon" class="relative max-md:size-11" aria-label="Notifications" title="Notifications">
+	<Button {...props} variant="ghost" size="icon" class="relative max-md:size-11" aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'} title="Notifications">
 		<Bell />
 		{#if unread}
 			<span class="bg-primary text-primary-foreground absolute top-0 right-0 min-w-4 rounded-full px-1 text-[10px] leading-4 tabular-nums" data-unread={unread}>
@@ -58,7 +58,7 @@
 {:else}
 	<Popover.Root bind:open>
 		<Popover.Trigger>{#snippet child({ props })}{@render trigger(props)}{/snippet}</Popover.Trigger>
-		<Popover.Content align="end" class="w-[26rem] gap-0 p-0">
+		<Popover.Content aria-label="Notifications" align="end" class="w-[26rem] gap-0 p-0">
 			<Popover.Title class="px-4 pt-4 font-semibold">Notifications</Popover.Title>
 			<Feed compact close={() => (open = false)} />
 		</Popover.Content>

@@ -271,7 +271,7 @@ pub async fn save(state: &AppState, profile_id: i64, update: SelectionUpdate) ->
         let bundle = ctx
             .bundles
             .get(&su.source_id)
-            .ok_or_else(|| ApiError::BadRequest("that patch source has no downloaded bundle yet".into()))?;
+            .ok_or_else(|| ApiError::BadRequest("that patch source has no downloaded patches yet".into()))?;
         // Recheck the pin under the write lock. A legacy draft without a
         // digest is safe only if its version identifies one bundle.
         let current: bool = sqlx::query_scalar(
@@ -291,7 +291,7 @@ pub async fn save(state: &AppState, profile_id: i64, update: SelectionUpdate) ->
             || su.bundle_sha256.as_ref().is_some_and(|sha| sha != &bundle.sha256)
         {
             return Err(ApiError::Conflict(
-                "the patch bundle changed while you were editing; reload to see what's new",
+                "the patches changed while you were editing; reload to see what's new",
             ));
         }
         let patches = ctx.applicable(bundle);

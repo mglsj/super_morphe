@@ -12,11 +12,18 @@ export const ORIGIN_LABELS: Record<ApkOrigin, string> = {
 };
 
 /**
- * APKMirror's search for an app's release, for when no store has the APK:
- * like the Morphe app, the UI sends the user there to download it, then
- * they upload it here. Without a version it lists every release.
+ * An app's release on APKMirror, for when no store has the APK: like the
+ * Morphe app, the UI sends the user there to download it, then they upload
+ * it here. With a version and architecture the server finds the exact build's
+ * page (or falls back to the search); otherwise it is APKMirror's search, for
+ * every release when there is no version.
  */
-export function apkMirrorUrl(packageName: string, version?: string | null): string {
+export function apkMirrorUrl(packageName: string, version?: string | null, abi?: string | null, code?: number | null): string {
+	if (version && abi) {
+		const build = new URLSearchParams({ version, abi });
+		if (code != null) build.set('code', String(code));
+		return `/api/apkmirror/${packageName}?${build}`;
+	}
 	const url = new URL('https://www.apkmirror.com/');
 	url.searchParams.set('post_type', 'app_release');
 	url.searchParams.set('searchtype', 'apk');

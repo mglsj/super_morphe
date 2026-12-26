@@ -102,6 +102,10 @@ pub struct BuildView {
     pub app_version: Option<String>,
     /// Version fixed at queue time for automatic and architecture-specific builds.
     pub target_version: Option<String>,
+    /// Set when each architecture gets its own build.
+    pub target_abi: Option<String>,
+    /// The original's version code that architecture needs.
+    pub target_code: Option<i64>,
     /// The patched APK's version code: the original's, raised for rebuilds.
     pub version_code: Option<i64>,
     #[sqlx(json(nullable))]
@@ -135,7 +139,7 @@ macro_rules! select_builds {
     ($rest:literal) => {
         concat!(
             "SELECT b.id, b.profile_id, p.name AS profile_name, a.id AS app_id, a.name AS app_name, a.package_name, ",
-            "b.trigger, b.status, b.apk_file_id, b.app_version, b.target_version, b.version_code, b.plan, b.tool_version, b.report, b.error, b.missing_apk, ",
+            "b.trigger, b.status, b.apk_file_id, b.app_version, b.target_version, b.target_abi, b.target_code, b.version_code, b.plan, b.tool_version, b.report, b.error, b.missing_apk, ",
             "b.artifact_name, b.sha256, b.size, b.queued_at, b.started_at, b.finished_at, b.artifact_key, b.log_key, b.icon_key ",
             "FROM build b JOIN profile p ON p.id = b.profile_id JOIN app a ON a.id = p.app_id ",
             $rest

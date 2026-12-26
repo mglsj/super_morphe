@@ -19,6 +19,7 @@
 	let {
 		appId,
 		packageName,
+		abi,
 		files = $bindable([]),
 		targets,
 		offered = [],
@@ -27,6 +28,8 @@
 		appId: number;
 		/** For the mirror link offered when no store has a target version. */
 		packageName: string;
+		/** The architecture that link should be for. */
+		abi?: string;
 		files?: ApkFileView[];
 		/** Versions the app's profiles build, to flag which uploads they use. */
 		targets: string[];
@@ -77,7 +80,7 @@
 	<Card.Header>
 		<Card.Title>Stored APKs</Card.Title>
 		<Card.Description>
-			The app to patch: an .apk, or a split bundle (.apkm, .xapk, .apks), uploaded or downloaded from a store.
+			The app to patch: an .apk, or a split APK (.apkm, .xapk, .apks), uploaded or downloaded from a store.
 			Builds use the newest one of the profile's target version. Every APK must carry the app's signing key.
 		</Card.Description>
 		<Card.Action>
@@ -116,7 +119,7 @@
 				</p>
 				<div class="flex flex-wrap gap-2">
 					{#each missing as version (version)}
-						<Button variant="outline" size="sm" href={apkMirrorUrl(packageName, version)} target="_blank" rel="noopener noreferrer">
+						<Button variant="outline" size="sm" href={apkMirrorUrl(packageName, version, abi)} target="_blank" rel="noopener noreferrer">
 							Find {version} on APKMirror
 							<ExternalLink data-icon="inline-end" />
 						</Button>

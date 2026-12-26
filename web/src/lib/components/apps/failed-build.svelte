@@ -14,6 +14,7 @@
 	let {
 		failed,
 		packageName,
+		abi,
 		showProfile = false,
 		busy = false,
 		onupload,
@@ -21,6 +22,8 @@
 	}: {
 		failed: FailedBuild;
 		packageName: string;
+		/** The architecture to get when the build was for all of the profile's. */
+		abi?: string;
 		/** Name the profile, when the app has several. */
 		showProfile?: boolean;
 		/** A build of the profile is waiting or running. */
@@ -60,7 +63,7 @@
 		<div class="flex flex-wrap items-center gap-2">
 			{#if waiting}
 				<Button size="sm" onclick={onupload}><Upload data-icon="inline-start" /> Upload APK</Button>
-				<Button variant="outline" size="sm" class="no-underline!" href={apkMirrorUrl(packageName, failed.version)} target="_blank" rel="noopener noreferrer">
+				<Button variant="outline" size="sm" class="no-underline!" href={apkMirrorUrl(packageName, failed.version, failed.abi ?? abi, failed.version_code)} target="_blank" rel="noopener noreferrer">
 					Find it on APKMirror <ExternalLink data-icon="inline-end" />
 				</Button>
 			{/if}

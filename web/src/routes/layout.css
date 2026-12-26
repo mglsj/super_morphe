@@ -19,24 +19,26 @@
 	--secondary: oklch(0.967 0.001 286.375);
 	--secondary-foreground: oklch(0.21 0.006 285.885);
 	--muted: oklch(0.967 0.001 286.375);
-	--muted-foreground: oklch(0.552 0.016 285.938);
+	--muted-foreground: oklch(0.52 0.016 285.938);
 	--accent: oklch(0.967 0.001 286.375);
 	--accent-foreground: oklch(0.21 0.006 285.885);
-	--destructive: oklch(0.577 0.245 27.325);
-	/* Status colours: caution, done, in progress or new. */
-	--warning: oklch(0.666 0.179 58.318);
-	--success: oklch(0.596 0.145 163.225);
-	--info: oklch(0.588 0.158 241.966);
+	--destructive: oklch(0.53 0.215 27.325);
+	/* Status colours: caution, done, in progress or new. Dark enough to read as text, also on their own tint. */
+	--warning: oklch(0.52 0.125 55);
+	--success: oklch(0.5 0.115 163.225);
+	--info: oklch(0.5 0.13 241.966);
 	--info-foreground: oklch(0.985 0 0);
 	/* One colour per part of the app, so a glance says where you are. */
 	--hue-home: oklch(0.52 0.18 262);
 	--hue-apps: oklch(0.5 0.092 205);
-	--hue-sources: oklch(0.57 0.16 45);
+	--hue-sources: oklch(0.53 0.15 45);
 	--hue-builds: oklch(0.51 0.18 318);
 	--hue-downloads: oklch(0.52 0.13 148);
 	--hue-settings: oklch(0.5 0.045 258);
 	--border: oklch(0.92 0.004 286.32);
 	--input: oklch(0.92 0.004 286.32);
+	/* Outlines of controls, at least 3:1 so an empty one can be seen. */
+	--control: oklch(0.65 0.01 286);
 	--ring: oklch(0.6 0.1 205);
 	--sidebar: oklch(0.985 0 0);
 	--sidebar-foreground: oklch(0.141 0.005 285.823);
@@ -76,6 +78,7 @@
 	--hue-settings: oklch(0.76 0.045 258);
 	--border: oklch(1 0 0 / 10%);
 	--input: oklch(1 0 0 / 15%);
+	--control: oklch(1 0 0 / 38%);
 	--ring: oklch(0.62 0.1 200);
 	--sidebar: oklch(0.21 0.006 285.885);
 	--sidebar-foreground: oklch(0.985 0 0);
@@ -115,6 +118,7 @@
 	--color-section: var(--section);
 	--color-border: var(--border);
 	--color-input: var(--input);
+	--color-control: var(--control);
 	--color-ring: var(--ring);
 	--color-sidebar: var(--sidebar);
 	--color-sidebar-foreground: var(--sidebar-foreground);

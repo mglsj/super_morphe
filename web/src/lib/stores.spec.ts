@@ -8,6 +8,15 @@ describe('apkMirrorUrl', () => {
 		);
 	});
 
+	it('asks the server for the exact build when the architecture is known', () => {
+		expect(apkMirrorUrl('com.facebook.katana', '591.1', 'armeabi-v7a', 708120119)).toBe(
+			'/api/apkmirror/com.facebook.katana?version=591.1&abi=armeabi-v7a&code=708120119'
+		);
+		expect(apkMirrorUrl('com.facebook.katana', '591.1', 'arm64-v8a', null)).toBe(
+			'/api/apkmirror/com.facebook.katana?version=591.1&abi=arm64-v8a'
+		);
+	});
+
 	it('searches for the package alone without a version', () => {
 		expect(apkMirrorUrl('com.google.android.youtube', '')).toBe(
 			'https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.google.android.youtube'

@@ -86,7 +86,7 @@
 	</a>
 
 	<div class="flex flex-wrap items-center gap-3">
-		<div class="min-w-0 flex-1">
+		<div class="min-w-0 flex-1 max-sm:basis-full">
 			<h1 class="flex items-center gap-3 text-2xl font-semibold tracking-tight">
 				Build #{build.id}
 				<BuildStatus status={build.status} />
@@ -118,7 +118,7 @@
 		<div role="status" class="border-warning/40 bg-warning/5 text-warning grid gap-2 rounded-lg border p-4 text-sm">
 			<p>{build.plan.architecture_warning}</p>
 			<div class="flex flex-wrap gap-4">
-				<a class="underline" href={apkMirrorUrl(build.package_name, build.app_version)} target="_blank" rel="noopener noreferrer">
+				<a class="underline" href={apkMirrorUrl(build.package_name, build.app_version, 'arm64-v8a')} target="_blank" rel="noopener noreferrer">
 					Find an ARM64 APK on APKMirror
 				</a>
 				<a class="underline" href="/apps/{build.app_id}">Upload an APK</a>
@@ -137,7 +137,7 @@
 					<Button
 						variant="outline"
 						size="sm"
-						href={apkMirrorUrl(build.package_name, build.missing_apk)}
+						href={apkMirrorUrl(build.package_name, build.missing_apk, build.target_abi, build.target_code)}
 						target="_blank"
 						rel="noopener noreferrer"
 					>
@@ -161,14 +161,14 @@
 					</dd>
 				</div>
 				<div>
-					<dt class="text-muted-foreground">Patch bundles</dt>
+					<dt class="text-muted-foreground">Patch sources</dt>
 					<dd class="font-medium">
 						{build.plan?.bundles.map((b) => `${b.source_name} ${b.version}`).join(', ') || '—'}
 					</dd>
 				</div>
 				<div>
-					<dt class="text-muted-foreground">morphe-desktop</dt>
-					<dd class="font-medium">{build.tool_version ?? '—'}</dd>
+					<dt class="text-muted-foreground">Patcher version</dt>
+					<dd class="font-medium">{build.tool_version ? `Morphe Desktop ${build.tool_version}` : '—'}</dd>
 				</div>
 				<div>
 					<dt class="text-muted-foreground">Architectures</dt>

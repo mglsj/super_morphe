@@ -103,6 +103,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{id}/versions", get(apps::app_versions))
         .route("/apps/{id}/check", post(apps::check_app))
         .route("/icons/{package}", get(apps::icon))
+        .route("/apkmirror/{package}", get(apps::apkmirror))
         .route("/settings", get(settings::get))
         .route("/settings/automation", put(settings::set_automation))
         .route("/settings/builds", put(settings::set_builds))

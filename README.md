@@ -4,7 +4,7 @@
 
 Your own server for patched Android apps. It downloads an app's APK, patches it with [Morphe](https://github.com/MorpheApp), and hands the result to your phones as normal app updates. New patch release or new app version? It rebuilds on its own.
 
-![The SuperMorphe dashboard, and an update offered in an F-Droid repo](docs/hero.png)
+![The Apps page: eight patched apps, each with the patches it was built with and whether it is up to date](docs/apps.png)
 
 - **Pick patches your way.** A full patch selector with options, per-app build profiles and live build logs.
 - **Updates on your phone.** A signed F-Droid repo (F-Droid, Droid-ify, Neo Store) and Obtainium support, both with QR codes.
@@ -44,9 +44,13 @@ Without `SECRET_KEY` a key file is created in the data volume; keep it with the 
 
 ## Using it
 
-1. **Patch sources:** add a patch bundle. [morphe-patches.software](https://morphe-patches.software) lists community ones. After adding one you see what it is and which apps it covers, and tick the apps to use it for (later: **Choose apps**). Sources that were archived, deleted or not updated for 30 days get a warning.
+| Choose the patches | Get the apps |
+| --- | --- |
+| ![The patch selector for Proton VPN, with search, filters and a checkbox for each patch](docs/patches.png) | ![The public Downloads page, with each app's version, patches and a download button](docs/downloads.png) |
+
+1. **Patch sources:** add the GitHub repository of a set of patches. [morphe-patches.software](https://morphe-patches.software) lists community ones. After adding one you see what it is and which apps it covers, and tick the apps to use it for (later: **Choose apps**). Sources that were archived, deleted or not updated for 30 days get a warning.
 2. **Apps:** add an app and choose a profile (which patches, which version).
-3. **APK source:** upload the APK yourself, or let the server fetch it from Google Play (latest version only, needs a spare Google account) or APKPure (older versions too). APKMirror isn't fetched automatically; the app page links to the right search so you can download and upload. App icons come from Google Play's public pages, or from APKPure for apps that aren't there, whichever source you use, and need no account.
+3. **APK source:** upload the APK yourself, or let the server fetch it from Google Play (latest version only, needs a spare Google account) or APKPure (older versions too). APKMirror isn't fetched automatically; the app page links to the exact build's page, so you can download it there and upload it here. The server gets that page from the link service the Morphe app uses (`api.morphe.software`), which sees the package, version and architecture you open; builds it doesn't know open APKMirror's search instead. App icons come from Google Play's public pages, or from APKPure for apps that aren't there, whichever source you use, and need no account.
 4. **Build.** Watch the log live. Finished builds appear on the public **Downloads** page (`/downloads`), with the patches and repositories each was made from.
 5. **On your phone:** open `/downloads`, scan a QR code, and add the F-Droid repo or the Obtainium import. Rebuilds show up as ordinary updates.
 

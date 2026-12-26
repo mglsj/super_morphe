@@ -185,7 +185,7 @@
 <ConfirmDialog
 	bind:open={confirmDelete}
 	title="Delete {source.name}?"
-	description="Its downloaded bundles are removed too."
+	description="Its downloaded patches are removed too."
 	confirm="Delete"
 	destructive
 	busy={busy === 'delete'}

@@ -4,6 +4,7 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import { onMount } from 'svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { AreaChart } from 'layerchart';
 	import type { BuildView } from '#lib/api/gen/BuildView.js';
@@ -84,7 +85,11 @@
 					<span class="flex items-center gap-1"><span class="bg-foreground size-2 rounded-full"></span>Builds</span>
 					<span class="flex items-center gap-1"><span class="bg-success size-2 rounded-full"></span>Succeeded</span>
 				</div>
-				<Collapsible.Trigger class="text-muted-foreground hover:text-foreground underline underline-offset-4">Daily totals</Collapsible.Trigger>
+				<Collapsible.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} data-slot="button" variant="ghost" size="sm" class="text-muted-foreground -mr-2.5">Daily totals</Button>
+					{/snippet}
+				</Collapsible.Trigger>
 			</div>
 			<Collapsible.Content>
 				<dl class="mt-2 grid gap-1 text-sm">

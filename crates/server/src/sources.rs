@@ -386,14 +386,14 @@ pub enum SignerCheck {
 
 pub fn check_signer(pinned: Option<&str>, meta: &BundleMetadata) -> std::result::Result<SignerCheck, String> {
     if let Some(err) = &meta.signature_error {
-        return Err(format!("bundle signature is invalid: {err}"));
+        return Err(format!("the patches' signature is invalid: {err}"));
     }
     match (pinned, meta.signer.as_deref()) {
         (Some(p), Some(s)) if p == s => Ok(SignerCheck::Trusted),
         (Some(_), Some(s)) => Err(format!(
-            "bundle is signed by an unexpected key ({s}); refusing to use it"
+            "the patches are signed by an unexpected key ({s}); refusing to use them"
         )),
-        (Some(_), None) => Err("bundle is unsigned but this source requires a signature".into()),
+        (Some(_), None) => Err("the patches are unsigned but this source requires a signature".into()),
         (None, Some(s)) => Ok(SignerCheck::PinNew(s.to_string())),
         (None, None) => Ok(SignerCheck::Unsigned),
     }
@@ -854,7 +854,7 @@ pub async fn choose_apps(state: &AppState, id: i64, u: SourceAppsUpdate) -> Resu
         Some(tag) => load_bundle(&state.db, id, tag).await?,
         None => None,
     };
-    let row = row.ok_or_else(|| ApiError::BadRequest("that patch source has no downloaded bundle yet".into()))?;
+    let row = row.ok_or_else(|| ApiError::BadRequest("that patch source has no downloaded patches yet".into()))?;
     let meta = parse_metadata(&row)?;
     let offered = packages(&meta.patches);
     if let Some(unknown) = u.used.iter().find(|p| !offered.contains(p.as_str())) {

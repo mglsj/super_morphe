@@ -3,11 +3,16 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
 use common::{TestApp, YOUTUBE, apk, spawn, yt_patch};
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use supermorphe::{morphe::DESKTOP_REPO, stores::Store};
+use tower::ServiceExt;
 
 /// Logged-in app with a pinned official bundle, YouTube added and 20.1.0
 /// uploaded.
@@ -613,6 +618,94 @@ async fn pages_are_revalidated_and_build_files_cached() {
     let (status, headers, _) = t.get_raw("/_app/immutable/0.abc.js").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["cache-control"], "public, max-age=31536000, immutable");
+}
+
+#[tokio::test]
+async fn compressed_copies_and_answers_are_served_to_browsers_that_take_them() {
+    let (t, c, _, _) = ready().await;
+    let web = &t.state.config.web_dir;
+    std::fs::create_dir_all(web.join("_app/immutable")).unwrap();
+    for (name, plain) in [("index.html", "page"), ("_app/immutable/0.abc.js", "script")] {
+        std::fs::write(web.join(name), plain).unwrap();
+        std::fs::write(web.join(format!("{name}.br")), format!("{plain} br")).unwrap();
+        std::fs::write(web.join(format!("{name}.gz")), format!("{plain} gz")).unwrap();
+    }
+    let ask = async |path: &str, encodings: &str| {
+        let req = Request::builder()
+            .uri(path)
+            .header("cookie", &c)
+            .header("accept-encoding", encodings);
+        let res = t
+            .router
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let encoding = res
+            .headers()
+            .get("content-encoding")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (encoding, body)
+    };
+    for (path, plain) in [("/apps/3", "page"), ("/_app/immutable/0.abc.js", "script")] {
+        assert_eq!(
+            ask(path, "gzip, br").await,
+            (Some("br".into()), format!("{plain} br").into())
+        );
+        assert_eq!(
+            ask(path, "gzip").await,
+            (Some("gzip".into()), format!("{plain} gz").into())
+        );
+        assert_eq!(ask(path, "identity").await, (None, plain.into()));
+    }
+
+    // Data is compressed on the way out; events have to arrive one by one.
+    let long = "a long description ".repeat(100);
+    t.official_bundle(&c, "v2", json!([{ "name": "Long", "description": long, "default": true, "compatiblePackages": null, "dependencies": [], "options": [] }]))
+        .await;
+    let (encoding, small) = ask("/api/sources/1/bundle", "gzip").await;
+    let (_, plain) = ask("/api/sources/1/bundle", "identity").await;
+    assert_eq!(encoding.as_deref(), Some("gzip"));
+    assert!(small.len() < plain.len() / 2, "{} of {}", small.len(), plain.len());
+    let req = Request::builder()
+        .uri("/api/events")
+        .header("cookie", &c)
+        .header("accept-encoding", "gzip");
+    let res = t
+        .router
+        .clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(!res.headers().contains_key("content-encoding"));
+}
+
+#[tokio::test]
+async fn apkmirror_links_lead_to_the_exact_build_or_the_search() {
+    const PAGE: &str = "https://www.apkmirror.com/apk/google-inc/youtube/youtube-2-android-apk-download/";
+    const SEARCH: &str =
+        "https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=com.google.android.youtube+2.0";
+    let (t, c, _, _) = ready().await;
+    t.stores.apkmirror.lock().unwrap().extend([
+        (format!("{YOUTUBE} 2.0 arm64-v8a 20"), PAGE.to_owned()),
+        (format!("{YOUTUBE} 2.0 x86 0"), "broken".to_owned()),
+    ]);
+    let link = |rest: &str| format!("/api/apkmirror/{YOUTUBE}?version=2.0&{rest}");
+    for (rest, target) in [
+        ("abi=arm64-v8a&code=20", PAGE),
+        ("abi=arm64-v8a", SEARCH),
+        ("abi=x86", SEARCH),
+    ] {
+        let (status, headers, _) = t.get_raw_as(&link(rest), &c).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{rest}");
+        assert_eq!(headers["location"], target, "{rest}");
+        assert_eq!(headers["cache-control"], "no-store");
+    }
+    assert_eq!(t.get_raw(&link("abi=arm64-v8a")).await.0, StatusCode::UNAUTHORIZED);
+    let bad = "/api/apkmirror/not-a-package?version=1&abi=x86";
+    assert_eq!(t.get_raw_as(bad, &c).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

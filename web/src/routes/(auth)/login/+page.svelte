@@ -21,10 +21,12 @@
 	}
 </script>
 
+<svelte:head><title>Sign in · SuperMorphe</title></svelte:head>
+
 <Card.Root>
 	<Card.Header>
 		<img src={logo} alt="" class="mb-2 size-12" />
-		<Card.Title class="text-xl">SuperMorphe</Card.Title>
+		<Card.Title class="text-xl"><h1>SuperMorphe</h1></Card.Title>
 		<Card.Description>Sign in to manage your patched apps.</Card.Description>
 	</Card.Header>
 	<Card.Content>

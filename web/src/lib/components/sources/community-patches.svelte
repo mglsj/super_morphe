@@ -33,7 +33,7 @@
 <ConfirmDialog
 	bind:open
 	title="Third-party patch sources"
-	description="Community bundles are made and maintained by their own authors, not by Morphe or SuperMorphe. Their patches run inside the apps you build, so only add sources you trust. To add one, copy its repository into Add source."
+	description="Community patch sources are made and maintained by their own authors, not by Morphe or SuperMorphe. Their patches run inside the apps you build, so only add sources you trust. To add one, copy its repository into Add source."
 	confirm="Open community patches"
 	onconfirm={go}
 />

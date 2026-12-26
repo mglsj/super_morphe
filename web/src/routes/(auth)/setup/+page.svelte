@@ -33,11 +33,13 @@
 	}
 </script>
 
+<svelte:head><title>Set up · SuperMorphe</title></svelte:head>
+
 <div class="grid gap-6">
 	<Card.Root>
 		<Card.Header>
 			<img src={logo} alt="" class="mb-2 size-12" />
-			<Card.Title class="text-xl">Welcome to SuperMorphe</Card.Title>
+			<Card.Title class="text-xl"><h1>Welcome to SuperMorphe</h1></Card.Title>
 			<Card.Description>Create the admin account. You'll use it to manage apps, patches and builds.</Card.Description>
 		</Card.Header>
 		<Card.Content>
@@ -47,7 +49,7 @@
 
 	<Card.Root>
 		<Card.Header>
-			<Card.Title>Restore a backup</Card.Title>
+			<Card.Title><h2>Restore a backup</h2></Card.Title>
 			<Card.Description>
 				Moving from another SuperMorphe server? Restore its backup instead: apps, profiles, signing keys and its admin
 				account come back, and the apps are built again.

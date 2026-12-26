@@ -168,7 +168,7 @@
 			<Alert.Title>{plural(n, 'selected patch', 'selected patches')} no longer in {s.source_name}</Alert.Title>
 			<Alert.Description>
 				{s.resolved.removed.join(', ')}. Builds can't apply {n === 1 ? 'it' : 'them'}. Your choice is kept in case a later
-				bundle brings {n === 1 ? 'it' : 'them'} back; Reset to defaults forgets it.
+				release brings {n === 1 ? 'it' : 'them'} back; Reset to defaults forgets it.
 			</Alert.Description>
 		</Alert.Root>
 	{/each}
@@ -248,7 +248,7 @@
 
 			{#if s.bundle_version === null}
 				<p class="text-muted-foreground rounded-lg border border-dashed p-6 text-center text-sm">
-					No bundle downloaded yet. Refresh this source on the <a class="underline" href="/sources">Patch sources</a> page.
+					No patches downloaded yet. Refresh this source on the <a class="underline" href="/sources">Patch sources</a> page.
 				</p>
 			{:else}
 				{#each shownSections(s) as group (group.title)}
@@ -280,7 +280,7 @@
 					</div>
 				{:else}
 					<p class="text-muted-foreground py-6 text-center text-sm">
-						{s.resolved.patches.length ? 'No patches match.' : 'This bundle has no patches for this app.'}
+						{s.resolved.patches.length ? 'No patches match.' : 'This source has no patches for this app.'}
 					</p>
 				{/each}
 			{/if}

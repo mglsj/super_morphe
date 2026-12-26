@@ -3,6 +3,7 @@
 //! unofficial API). Downloads are only trusted after their signing
 //! certificate matches the app's pinned one (see `apk_files`).
 
+pub mod apkmirror;
 mod apkpure;
 mod icon;
 mod play;
@@ -105,6 +106,16 @@ pub trait AppStores: Send + Sync {
     /// The icon `store` shows for `package`; `None` if it doesn't have the
     /// app. Needs no account.
     async fn icon(&self, store: Store, package: &str) -> anyhow::Result<Option<Vec<u8>>>;
+
+    /// APKMirror's page for a build, for the admin to download it there;
+    /// `None` if it isn't known.
+    async fn apkmirror_page(
+        &self,
+        package: &str,
+        version: &str,
+        abi: &str,
+        version_code: Option<i64>,
+    ) -> anyhow::Result<Option<String>>;
 }
 
 /// The real stores.
@@ -112,6 +123,8 @@ pub struct HttpStores {
     http: reqwest::Client,
     /// For looking up icons: the answers are large unless compressed.
     pages: reqwest::Client,
+    /// Morphe's link service.
+    links: reqwest::Client,
     play: play::PlayClients,
 }
 
@@ -121,6 +134,7 @@ impl HttpStores {
         Ok(Self {
             http: client().no_gzip().build()?,
             pages: client().build()?,
+            links: apkmirror::client()?,
             play: Default::default(),
         })
     }
@@ -173,6 +187,16 @@ impl AppStores for HttpStores {
             Store::Play => icon::play(&self.pages, package).await,
             Store::Apkpure => icon::apkpure(&self.pages, package).await,
         }
+    }
+
+    async fn apkmirror_page(
+        &self,
+        package: &str,
+        version: &str,
+        abi: &str,
+        version_code: Option<i64>,
+    ) -> anyhow::Result<Option<String>> {
+        apkmirror::page(&self.links, package, version, abi, version_code).await
     }
 }
 

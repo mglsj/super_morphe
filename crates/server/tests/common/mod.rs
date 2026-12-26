@@ -438,6 +438,8 @@ pub struct FakeStores {
     pub icons: Mutex<HashMap<(Store, String), Vec<u8>>>,
     /// Each time an icon was asked for.
     pub icon_requests: Mutex<Vec<(Store, String)>>,
+    /// APKMirror pages by `package version abi code`.
+    pub apkmirror: Mutex<HashMap<String, String>>,
 }
 
 impl FakeStores {
@@ -474,6 +476,21 @@ impl AppStores for FakeStores {
             anyhow::bail!("store unavailable");
         }
         Ok(self.icons.lock().unwrap().get(&(store, package.into())).cloned())
+    }
+
+    async fn apkmirror_page(
+        &self,
+        package: &str,
+        version: &str,
+        abi: &str,
+        version_code: Option<i64>,
+    ) -> anyhow::Result<Option<String>> {
+        let build = format!("{package} {version} {abi} {}", version_code.unwrap_or_default());
+        let page = self.apkmirror.lock().unwrap().get(&build).cloned();
+        if page.as_deref() == Some("broken") {
+            anyhow::bail!("service unavailable");
+        }
+        Ok(page)
     }
 
     async fn play_sign_in(&self, email: &str, oauth_token: &str, device: &str) -> anyhow::Result<PlayAccount> {

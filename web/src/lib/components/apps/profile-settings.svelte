@@ -76,8 +76,8 @@
 							<span class="text-muted-foreground text-sm">
 								{selection.recommended_version
 									? selection.target_version && selection.target_version !== selection.recommended_version
-										? `The bundle recommends ${selection.recommended_version}, which no store offers yet, so ${selection.target_version} (the best version that can be had) is built.`
-										: `Currently ${selection.recommended_version}. Follows the patch bundle when it moves on.`
+										? `The patches recommend ${selection.recommended_version}, which no store offers yet, so ${selection.target_version} (the best version that can be had) is built.`
+										: `Currently ${selection.recommended_version}. Changes when the patch source recommends a newer one.`
 									: 'The patches work with any version, so the newest available one is used.'}
 							</span>
 						</Label>
@@ -111,7 +111,7 @@
 					<div class="flex items-center justify-between gap-4">
 						<Label for="exp-{profile.id}" class="grid gap-1 font-normal">
 							<span class="font-medium">Allow experimental versions</span>
-							<span class="text-muted-foreground text-sm">Versions the bundle marks as experimental.</span>
+							<span class="text-muted-foreground text-sm">Versions the patch source marks as experimental.</span>
 						</Label>
 						<Switch
 							id="exp-{profile.id}"

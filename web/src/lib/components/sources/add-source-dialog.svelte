@@ -97,7 +97,7 @@
 			<Dialog.Header>
 				<Dialog.Title>Add patch source</Dialog.Title>
 				<Dialog.Description>
-					Paste the GitHub repository of a Morphe patch bundle. You'll see what it offers before choosing apps.
+					Paste the GitHub repository of a Morphe patch source. You'll see what it offers before choosing apps.
 				</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-4" onsubmit={add}>

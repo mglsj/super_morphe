@@ -46,7 +46,7 @@
 	>
 		<span class="bg-section/12 text-section grid size-9 shrink-0 place-items-center rounded-lg"><Icon class="size-4.5" /></span>
 		<span class="grid min-w-0 flex-1 gap-0.5">
-			<span class="text-base leading-snug font-medium">{title}</span>
+			<h2 class="text-base leading-snug font-medium">{title}</h2>
 			{#if summary}<span class="text-muted-foreground wrap-anywhere">{summary}</span>{/if}
 		</span>
 		{@render badge?.()}

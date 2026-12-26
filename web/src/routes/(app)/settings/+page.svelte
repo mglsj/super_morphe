@@ -113,8 +113,8 @@
 	<div class="grid gap-3">
 		<Disclosure icon={CalendarClock} hue="sources" title="Update checks" summary={settings.automation.check_every_hours ? `Every ${plural(settings.automation.check_every_hours, 'hour')}` : 'Off'}>
 		<div class="flex flex-wrap items-start justify-between gap-3">
-			<p class="text-muted-foreground min-w-60 flex-1">Looks for new patch bundle releases and app versions, and builds the profiles whose target version or
-					bundles changed. A failed build is retried only after something changes again.</p>
+			<p class="text-muted-foreground min-w-60 flex-1">Looks for new patch releases and app versions, and builds the profiles whose target version or
+					patches changed. A failed build is retried only after something changes again.</p>
 	<Button variant="outline" disabled={checking} onclick={checkNow}>
 						<RefreshCw class={[checking && 'animate-spin']} data-icon="inline-start" /> Check now
 					</Button>
@@ -133,7 +133,7 @@
 					</div>
 					<div class="flex items-center justify-between gap-4">
 						<Label for="apply" class="grid gap-1 font-normal">
-							<span class="font-medium">Apply patch bundle updates</span>
+							<span class="font-medium">Apply patch updates</span>
 							<span class="text-muted-foreground text-sm">
 								Move sources to new releases on their own (the signer is still checked). Off: they wait on the
 								Patch sources page.

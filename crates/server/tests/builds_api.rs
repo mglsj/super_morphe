@@ -843,7 +843,7 @@ async fn ambiguous_patch_names_fail_before_running_the_cli() {
 #[ignore = "requires the built web UI, Node and a browser"]
 async fn browser_regressions() {
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
-    let icon = std::fs::read(web.join("../docs/hero.png")).unwrap();
+    let icon = std::fs::read(web.join("../docs/apps.png")).unwrap();
     for width in [1366, 390] {
         let (t, c, _, p) = ready(patches()).await;
         t.stores

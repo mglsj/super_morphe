@@ -337,7 +337,7 @@ pub fn options_file(
             // would also turn on a namesake the user explicitly disabled.
             if patches.contains_key(&p.info.name) && enabled.iter().any(|e| e.name == p.info.name) {
                 anyhow::bail!(
-                    "multiple bundles provide patch '{}'. Use only one of those sources in this profile",
+                    "several patch sources have the patch '{}'. Use only one of those sources in this profile",
                     p.info.name
                 );
             }

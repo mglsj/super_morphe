@@ -20,6 +20,9 @@
 	let { part }: { part: 'notifications' | 'agents' } = $props();
 
 	let preferences = $state<Preferences>();
+	/** As the server has them, to tell what is unsaved. */
+	let saved = $state('');
+	const dirty = $derived(!!preferences && JSON.stringify(preferences) !== saved);
 	let agents = $state<AgentSettings>();
 	let name = $state('');
 	let days = $state(30);
@@ -59,8 +62,18 @@
 	}
 	onMount(() => {
 		if (part === 'agents') void refresh();
-		else void withToast(() => api().notifications('all', '', 0, 0)).then(f => preferences = f?.preferences);
+		else void withToast(() => api().notifications('all', '', 0, 0)).then(f => {
+			preferences = f?.preferences;
+			saved = JSON.stringify(preferences ?? null);
+		});
 	});
+	async function save() {
+		const sent = $state.snapshot(preferences);
+		if (!sent) return;
+		busy = true;
+		if (await withToast(() => api().savePreferences(sent), 'Saved')) saved = JSON.stringify(sent);
+		busy = false;
+	}
 	async function update(action: () => Promise<unknown>) {
 		busy = true;
 		try { await action(); await refresh(); } finally { busy = false; }
@@ -95,7 +108,7 @@
 				{/each}
 				<Label for="retention">History in days</Label>
 				<Input id="retention" type="number" min={1} max={365} class="max-w-32" bind:value={preferences.retention} />
-				<Button class="justify-self-start" onclick={() => preferences && withToast(() => api().savePreferences(preferences!), 'Preferences saved')}>Save preferences</Button>
+				<Button class="justify-self-start" disabled={!dirty || busy} onclick={save}>Save</Button>
 			</div>
 		{/if}
 	</Disclosure>

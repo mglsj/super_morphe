@@ -100,8 +100,10 @@
 		<section class="grid gap-3">
 			{#if section.title}
 				<h2 class="text-muted-foreground text-sm font-medium tracking-wide uppercase">
-					{section.title} <span class="opacity-70">· {section.patches.length}</span>
+					{section.title} <span>· {section.patches.length}</span>
 				</h2>
+			{:else}
+				<h2 class="sr-only">Patches</h2>
 			{/if}
 			{#each section.patches as patch (patch)}
 				<PatchCard {patch} packageName={selectedName} />
