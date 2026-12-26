@@ -10,7 +10,9 @@ export default defineConfig({
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true,
+				// `await` in components, for <Loading>. No flag needed in svelte 6.
+				experimental: { async: true }
 			},
 			// SPA: every unknown path falls back to index.html, served by the Rust server.
 			// Compressed copies of every file too, so the server needn't make them.

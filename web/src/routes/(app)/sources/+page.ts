@@ -1,5 +1,6 @@
 import { api } from '#lib/api/client.js';
+import { later } from '#lib/api/later.js';
 
-export async function load({ fetch }) {
-	return { sources: await api(fetch).sources() };
+export function load({ fetch }) {
+	return { content: later(async () => ({ sources: await api(fetch).sources() })) };
 }

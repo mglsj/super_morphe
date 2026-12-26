@@ -1,7 +1,12 @@
 import { api } from '#lib/api/client.js';
+import { later } from '#lib/api/later.js';
 
-export async function load({ fetch }) {
+export function load({ fetch }) {
 	const client = api(fetch);
-	const [settings, keystore] = await Promise.all([client.settings(), client.keystore()]);
-	return { settings, keystore };
+	return {
+		content: later(async () => {
+			const [settings, keystore] = await Promise.all([client.settings(), client.keystore()]);
+			return { settings, keystore };
+		})
+	};
 }

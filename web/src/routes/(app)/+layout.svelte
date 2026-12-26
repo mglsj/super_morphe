@@ -34,18 +34,30 @@
 		{ apps: 'apps', sources: 'sources', builds: 'builds', settings: 'settings' }[page.url.pathname.split('/')[1]] ?? 'home'
 	);
 	const parts = $derived(page.url.pathname.split('/'));
+	const place = $derived(parts.slice(1, 3).join('/'));
+	/** What the open app or source is called; comes after the page. */
+	let known = $state.raw<{ place: string; name: string }>();
+	$effect(() => {
+		const name: Promise<string> | undefined = page.data.name;
+		const at = place;
+		let current = true;
+		name?.then(
+			(name) => {
+				if (current) known = { place: at, name };
+			},
+			() => {} // the page says what went wrong
+		);
+		return () => (current = false);
+	});
 	/** Where the page is, outermost first; all but the last are links. */
 	const crumbs = $derived.by((): { label: string; href?: string }[] => {
 		const top = { label: section, href: '/' + parts[1] };
 		if (page.error) return [{ label: page.status === 404 ? 'Not found' : 'Error' }];
 		if (!parts[2]) return [top];
+		const here = known?.place === place ? known : undefined;
 		if (parts[1] === 'builds') return [top, { label: 'Build #' + parts[2] }];
-		if (parts[1] === 'sources') {
-			const bundle = page.data.bundle;
-			return [top, { label: bundle?.manifest?.name ?? bundle?.source.name ?? '#' + parts[2] }];
-		}
-		const app = page.data.app ?? page.data.selection?.app;
-		const name = { label: app?.name ?? '#' + parts[2], href: '/apps/' + parts[2] };
+		if (parts[1] === 'sources') return [top, { label: here?.name ?? 'Source' }];
+		const name = { label: here?.name ?? 'App', href: '/apps/' + parts[2] };
 		return parts[3] === 'profiles' ? [top, name, { label: 'Patches' }] : [top, name];
 	});
 	const title = $derived([...crumbs.map((c) => c.label).reverse(), 'SuperMorphe'].join(' · '));
@@ -69,7 +81,7 @@
 	 * scrolls.
 	 */
 	function holdScroll(y: number, ms: number) {
-		const until = performance.now() + ms;
+		let until = performance.now() + ms;
 		const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 		let held = true;
 		const release = () => {
@@ -80,6 +92,8 @@
 		const step = () => {
 			if (!held || !content) return;
 			content.scrollTop = y;
+			// The page's data isn't here yet: there is nothing to scroll through.
+			if (content.querySelector('[data-loading]')) until = performance.now() + ms;
 			if (performance.now() < until) requestAnimationFrame(step);
 			else release();
 		};

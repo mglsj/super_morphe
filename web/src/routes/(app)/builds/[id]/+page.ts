@@ -1,14 +1,14 @@
-import { error } from '@sveltejs/kit';
-import { api, ApiError } from '#lib/api/client.js';
+import { api } from '#lib/api/client.js';
+import { later } from '#lib/api/later.js';
 
-export async function load({ fetch, params }) {
+export function load({ fetch, params }) {
 	const client = api(fetch);
-	try {
-		const id = Number(params.id);
-		const [build, log] = await Promise.all([client.build(id), client.buildLog(id)]);
-		return { build, log };
-	} catch (e) {
-		if (e instanceof ApiError && e.status === 404) error(404, 'Build not found');
-		throw e;
-	}
+	const id = Number(params.id);
+	return {
+		id,
+		content: later(async () => {
+			const [build, log] = await Promise.all([client.build(id), client.buildLog(id)]);
+			return { build, log };
+		}, 'Build not found')
+	};
 }

@@ -1,13 +1,13 @@
 import { error } from '@sveltejs/kit';
-import { api, ApiError } from '#lib/api/client.js';
+import { api } from '#lib/api/client.js';
+import { later } from '#lib/api/later.js';
 
-export async function load({ fetch, params }) {
-	try {
-		const selection = await api(fetch).selection(Number(params.pid));
+export function load({ fetch, params }) {
+	const id = Number(params.pid);
+	const content = later(async () => {
+		const selection = await api(fetch).selection(id);
 		if (selection.app.id !== Number(params.id)) error(404, 'Profile not found');
 		return { selection };
-	} catch (e) {
-		if (e instanceof ApiError && e.status === 404) error(404, 'Profile not found');
-		throw e;
-	}
+	}, 'Profile not found');
+	return { id, content, name: later(async () => (await content).selection.app.name) };
 }

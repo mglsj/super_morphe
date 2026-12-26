@@ -1,11 +1,18 @@
-import { error } from '@sveltejs/kit';
-import { api, ApiError } from '#lib/api/client.js';
+import { api } from '#lib/api/client.js';
+import { later } from '#lib/api/later.js';
 
-export async function load({ fetch, params }) {
-	try {
-		return { bundle: await api(fetch).bundle(Number(params.id)) };
-	} catch (e: unknown) {
-		if (e instanceof ApiError && e.status === 404) error(404, 'This source has no downloaded patches yet.');
-		throw e;
-	}
+export function load({ fetch, params }) {
+	const id = Number(params.id);
+	const content = later(
+		async () => ({ bundle: await api(fetch).bundle(id) }),
+		'This source has no downloaded patches yet.'
+	);
+	return {
+		id,
+		content,
+		name: later(async () => {
+			const { bundle } = await content;
+			return bundle.manifest?.name ?? bundle.source.name;
+		})
+	};
 }

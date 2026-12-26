@@ -17,6 +17,10 @@ try {
 	page.setDefaultTimeout(10000);
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
+	// Faults in what `<Loading>` shows are caught there and only logged.
+	page.on('console', (m) => {
+		if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text());
+	});
 	page.on('response', (r) => {
 		// Avatars come from GitHub; only this server's answers count.
 		if (r.url().startsWith(baseURL) && r.status() >= 400 && !(r.status() === 401 && r.url().endsWith('/api/auth/me'))) {
@@ -43,6 +47,7 @@ try {
 	for (const path of ['/', '/apps', '/apps/1', '/sources', '/builds', '/builds/1', '/settings', '/downloads', selector]) {
 		await page.goto(path);
 		await page.waitForFunction(() => document.body.innerText.trim().length > 20);
+		await page.locator('[data-loading]').waitFor({ state: 'detached' });
 		await page.evaluate(() => document.fonts.ready);
 		if (path === '/apps') {
 			const card = page.locator('a[href="/apps/1"]').filter({ hasText: 'Built with' });
@@ -97,6 +102,30 @@ try {
 	}
 
 	await page.locator('[data-slot="breadcrumb-page"]').filter({ hasText: 'Patches' }).waitFor();
+	// Every page opens before its data comes, and a skeleton holds its place.
+	for (const path of ['/', '/apps', '/apps/1', '/sources', '/sources/1', '/builds', '/builds/1', '/settings', '/downloads', selector]) {
+		let send;
+		const held = new Promise((r) => (send = r));
+		const slow = (url) => url.pathname.startsWith('/api/') && !/^\/api\/(auth|setup|events|notifications|icons)/.test(url.pathname);
+		await page.route(slow, async (route) => {
+			await held;
+			await route.continue();
+		});
+		await page.goto(path);
+		const loading = page.locator('[data-loading]');
+		await loading.getByText('Loading…').waitFor({ state: 'attached' });
+		await loading.locator('[data-slot="skeleton"]').first().waitFor();
+		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, path + ' skeleton overflow');
+		await shot('skeleton' + path.replaceAll('/', '-'));
+		send();
+		await loading.waitFor({ state: 'detached' });
+		await page.getByRole('heading', { level: 1 }).first().waitFor({ state: 'attached' });
+		assert.equal(await page.getByText('Something went wrong').count(), 0, path);
+		await page.unroute(slow);
+	}
+	// Links inside a page still lead there when it comes later.
+	await page.goto('/settings#keys');
+	await page.locator('details#keys[open]').waitFor();
 	// Each page names itself in the tab and at the top.
 	for (const [path, title] of [
 		['/', 'Dashboard'], ['/apps/1', 'YouTube · Apps'], ['/builds/1', 'Build #1 · Builds'], ['/settings', 'Settings'],
@@ -113,6 +142,14 @@ try {
 		// Asking for what isn't there is the point here.
 		errors.splice(0, errors.length, ...errors.filter((e, i) => i < expected || !e.startsWith('404 /api/apps/99')));
 	}
+	// The way back from a missing page clears the error.
+	const beforeMissing = errors.length;
+	await page.goto('/apps/99');
+	await page.getByRole('link', { name: 'Go to the home page' }).click();
+	await page.waitForFunction(() => document.title === 'Dashboard · SuperMorphe');
+	await page.getByRole('table', { name: 'Build history' }).waitFor();
+	errors.splice(0, errors.length, ...errors.filter((e, i) => i < beforeMissing || !e.startsWith('404 /api/apps/99')));
+	await page.goto(selector);
 	const patchSearch = page.getByLabel('Search patches', { exact: true });
 	await patchSearch.fill('Wildcard');
 	await page.getByRole('checkbox', { name: 'Hide ads' }).waitFor({ state: 'hidden' });
@@ -355,9 +392,22 @@ try {
 	const beforeSignOut = errors.length;
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await page.waitForURL('**/login');
+	// The apps show while the server is still preparing the repo, which takes seconds after a restart.
+	let prepared;
+	const preparing = new Promise((r) => (prepared = r));
+	await page.route('**/api/public/repo', async (route) => {
+		await preparing;
+		await route.continue();
+	});
 	await page.goto('/downloads');
 	const details = page.locator('summary').filter({ hasText: /patch(es)? from / });
 	await details.first().click();
+	await page.getByRole('link', { name: /^Download / }).waitFor();
+	await page.getByText('Preparing the F-Droid and Obtainium links').waitFor();
+	await shot('downloads-preparing');
+	prepared();
+	await page.getByText('Preparing the F-Droid and Obtainium links').waitFor({ state: 'hidden' });
+	await page.unroute('**/api/public/repo');
 	await page.locator('a[href^="https://github.com/"]').first().waitFor();
 	await page.getByText('Get updates automatically').click();
 	await page.getByText('F-Droid, Droid-ify or Neo Store').waitFor();

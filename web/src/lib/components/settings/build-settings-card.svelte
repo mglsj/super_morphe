@@ -6,18 +6,15 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { api } from '#lib/api/client.js';
 	import { plural } from '#lib/format.js';
+	import { deep } from '#lib/reactive.svelte.js';
 	import { withToast } from '#lib/toast.js';
 	import type { BuildSettings } from '#lib/api/gen/BuildSettings.js';
 	import Hammer from '@lucide/svelte/icons/hammer';
 
 	let { saved }: { saved: BuildSettings } = $props();
 
-	let current = $state<BuildSettings>() as BuildSettings;
-	let form = $state<BuildSettings>() as BuildSettings;
-	$effect.pre(() => {
-		current = saved;
-		form = { ...saved };
-	});
+	let current = $derived<BuildSettings>(saved);
+	let form = $derived<BuildSettings>(deep({ ...saved }));
 	let saving = $state(false);
 	const dirty = $derived(JSON.stringify(form) !== JSON.stringify(current));
 
@@ -27,7 +24,7 @@
 		const s = await withToast(() => api().setBuildSettings(form), 'Saved');
 		if (s) {
 			current = s.builds;
-			form = { ...s.builds };
+			form = deep({ ...s.builds });
 		}
 		saving = false;
 	}
