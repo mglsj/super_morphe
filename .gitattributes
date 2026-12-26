@@ -1,0 +1,4 @@
+# Checked by content when the server starts, and run by sh in the image:
+# Windows line endings would break both.
+*.sql text eol=lf
+*.sh text eol=lf
